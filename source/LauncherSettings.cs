@@ -80,19 +80,7 @@ namespace DeepSeekHarnessLauncher
         public string GitHubTokenProtected { get; set; } = String.Empty;
         public string AdminTokenProtected { get; set; } = String.Empty;
         public string ServerMetricsTokenProtected { get; set; } = String.Empty;
-        // Aries secrets live only in aries-identity.dpapi under the settings directory.
-        internal const string DefaultAriesServerUrl = "https://202.189.21.218:10240";
-        public string AriesServerUrl { get; set; } = DefaultAriesServerUrl;
-        // Preserve a legacy separate port through LoadOrCreate's initial save.
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        public System.Text.Json.JsonElement? AriesServerPort { get; set; }
-        public string AriesDeviceName { get; set; } = Environment.MachineName;
-        public string AriesDeviceId { get; set; } = String.Empty;
-        public string AriesSyncWorkspace { get; set; } = String.Empty;
-        public bool AriesSyncWorkspaceEnabled { get; set; } = true;
-        public bool DshWebBroadcastEnabled { get; set; } = true;
-
-        public string DeveloperCenterBaseUrl { get; set; } = "https://202.189.21.218:8787";
+        public string DeveloperCenterBaseUrl { get; set; } = BackendDownloadSource.BaseUrl;
 
         /// <summary>
         /// 技能/插件文档中文翻译用的模型。复用 API 页那把 Key，不另设密钥。

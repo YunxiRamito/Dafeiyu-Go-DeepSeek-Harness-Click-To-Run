@@ -294,7 +294,7 @@ namespace DeepSeekHarnessLauncher
         private async Task RunDeveloperMessageOperation(Func<DeveloperNoticeAdminClient, string, string, Task> operation, bool requiresGitHub = false, bool requiresAdmin = true)
         {
             if (_developerMessageBusy) return;
-            string endpoint = "https://202.189.21.218:8787", token = LauncherSettingsStore.ReadAdminToken(_settings);
+            string endpoint = BackendDownloadSource.BaseUrl, token = LauncherSettingsStore.ReadAdminToken(_settings);
             bool missingAdmin = requiresAdmin && String.IsNullOrWhiteSpace(token);
             bool missingGitHub = requiresGitHub && String.IsNullOrWhiteSpace(LauncherSettingsStore.ReadGitHubToken(_settings));
             RefreshDeveloperCredentialStatus();

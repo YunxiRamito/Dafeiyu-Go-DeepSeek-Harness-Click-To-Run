@@ -43,7 +43,7 @@ namespace DeepSeekHarnessLauncher
     {
         public const string Title = "Dafeiyu-Go";
         public const string EnglishTitle = "Dafeiyu-Go";
-        public const string Version = "1.8.6";
+        public const string Version = "1.8.7";
         public const string Repository = "YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run";
         public const string LegacyRepository = "YunxiRamito/DSH-Launcher";
         public const string UserAgent = "Dafeiyu-Go/" + Version;
@@ -353,21 +353,6 @@ namespace DeepSeekHarnessLauncher
                     _trayPreviewMenu.SetRunning(String.Equals(Environment.GetEnvironmentVariable("DAFEIYU_TRAY_PREVIEW_RUNNING"), "true", StringComparison.OrdinalIgnoreCase));
                     _trayPreviewMenu.ExitClicked += delegate { _application.Exit(); };
                     previewDispatcher.TryEnqueue(delegate { _trayPreviewMenu.ShowAtCursor(); });
-                    return;
-                }
-
-                if (String.Equals(_settingsPreviewPage, "PairingRequest", StringComparison.OrdinalIgnoreCase))
-                {
-                    LauncherContext.ApplyWindowAppearance(Settings);
-                    async Task ShowPairingPreviewAsync()
-                    {
-                        var dialog = new ConnectionPairingRequestDialog(Environment.GetEnvironmentVariable("DAFEIYU_PAIRING_PREVIEW_DEVICE_NAME") ?? "测试手机");
-                        bool? choice = await dialog.ShowAsync();
-                        LauncherLog.Write(Path.Combine(LauncherSettingsStore.DirectoryPath, "pairing-preview.log"),
-                            "Pairing prompt choice: " + (choice.HasValue ? choice.Value ? "allow" : "deny" : "closed"));
-                        _application.Exit();
-                    }
-                    _ = ShowPairingPreviewAsync();
                     return;
                 }
 
@@ -1514,8 +1499,6 @@ namespace DeepSeekHarnessLauncher
         private readonly DispatcherQueueTimer _balanceTimer;
         private ClientNoticeStore _noticeStore;
         private ClientNoticeClient _noticeClient;
-        private ConnectionProviderHost _connectionProviderHost;
-        private readonly object _connectionProviderLock = new object();
         private HttpClient _noticeHttp;
         private FeedbackClient _feedbackReplyClient;
         private CancellationTokenSource _feedbackReplyStop;
@@ -4950,7 +4933,7 @@ namespace DeepSeekHarnessLauncher
                     int? offset = 0;
                     do
                     {
-                        var page = await client.ListPageAsync("https://202.189.21.218:8787", adminToken, token, offset.Value, updatedOrder: true).ConfigureAwait(false);
+                        var page = await client.ListPageAsync(BackendDownloadSource.BaseUrl, adminToken, token, offset.Value, updatedOrder: true).ConfigureAwait(false);
                         token.ThrowIfCancellationRequested();
                         DeveloperFeedbackNotificationPage observed = tracker.ObservePage(page.Feedback);
                         IReadOnlyList<FeedbackModel> added = observed.NewItems;
@@ -6384,49 +6367,6 @@ namespace DeepSeekHarnessLauncher
             }
         }
 
-        private ConnectionProviderHost EnsureConnectionProviderHost()
-        {
-            EnsurePairingPromptNotifications();
-            lock (_connectionProviderLock)
-            {
-                if (_exiting) return null;
-                string home = DshPluginCliService.ResolveDshHome(_settings.DshRoot);
-                if (_connectionProviderHost != null
-                    && _connectionProviderHost.IsRunning
-                    && String.Equals(_connectionProviderHost.DshHome, home, StringComparison.OrdinalIgnoreCase))
-                    return _connectionProviderHost;
-                try { _connectionProviderHost?.Dispose(); }
-                catch (Backup.PcOfficialCleanupIncompleteException)
-                {
-                    WriteLog("连接插件本地通道仍在清理，保留原宿主以便重试。");
-                    return null;
-                }
-                _connectionProviderHost = null;
-                if (String.IsNullOrWhiteSpace(home)) return null;
-                try
-                {
-                    var host = new ConnectionProviderHost(AriesConnectionService.Shared, _settings, home, WriteLog);
-                    _connectionProviderHost = host;
-                    host.Start();
-                    return host;
-                }
-                catch
-                {
-                    try
-                    {
-                        _connectionProviderHost?.Dispose();
-                        _connectionProviderHost = null;
-                    }
-                    catch (Backup.PcOfficialCleanupIncompleteException)
-                    {
-                        WriteLog("连接插件启动失败后的清理尚未完成，保留原宿主以便重试。");
-                    }
-                    WriteLog("连接插件本地通道未能启动。");
-                    return null;
-                }
-            }
-        }
-
         private void ReloadConfiguredPaths()
         {
             if (!String.IsNullOrWhiteSpace(_settings.DshRoot))
@@ -6889,21 +6829,6 @@ namespace DeepSeekHarnessLauncher
             _windowRecoveryTimer?.Stop();
             _dshWindow?.Close();
             _dshWindow = null;
-            try
-            {
-                lock (_connectionProviderLock)
-                {
-                    _connectionProviderHost?.Dispose();
-                    _connectionProviderHost = null;
-                }
-            }
-            catch (Backup.PcOfficialCleanupIncompleteException)
-            {
-                _exiting = false;
-                WriteLog("连接通道退出清理尚未完成，保留宿主，稍后可重试退出。");
-                ShowNotification("连接通道仍在停止，请稍后重试退出。", true);
-                return;
-            }
             _pendingOpenAfterStartup = false;
             _autoOpenPageTimer?.Stop();
             lock (_dshDataOperationLock) InvalidateServicePageRequests();

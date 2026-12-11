@@ -40,7 +40,7 @@ namespace DeepSeekHarnessLauncher
             long size = manifest.GetProperty("size_bytes").GetInt64();
             string expectedPath = "/api/connection-plugin/releases/" + version + "/package";
             if (version == null || !Regex.IsMatch(version, @"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z")
-                || manifest.GetProperty("protocol").GetString() != ConnectionPipeServer.Protocol
+                || manifest.GetProperty("protocol").GetString() != "dafeiyu-go.connection.v1"
                 || hash == null || !Regex.IsMatch(hash, @"\A[0-9a-fA-F]{64}\z")
                 || size is <= 0 or > MaximumPackageBytes
                 || manifest.GetProperty("archive_path").GetString() != expectedPath
@@ -127,7 +127,7 @@ namespace DeepSeekHarnessLauncher
                 if (package.GetProperty("name").GetString() != "dafeiyu-go-connect"
                     || package.GetProperty("version").GetString() != version
                     || package.GetProperty("main").GetString() != "./lib/index.js"
-                    || package.GetProperty("dsh").GetProperty("pluginApi").GetString() != ConnectionPipeServer.Protocol)
+                    || package.GetProperty("dsh").GetProperty("pluginApi").GetString() != "dafeiyu-go.connection.v1")
                     throw new InvalidDataException("插件包身份或版本不匹配。");
                 if (package.TryGetProperty("scripts", out var scripts)
                     && Array.Exists(new[] { "preinstall", "install", "postinstall", "prepare" }, x => scripts.TryGetProperty(x, out _)))

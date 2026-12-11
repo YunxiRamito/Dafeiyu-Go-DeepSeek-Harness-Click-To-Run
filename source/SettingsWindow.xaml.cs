@@ -927,7 +927,7 @@ namespace DeepSeekHarnessLauncher
             switch (pageTag)
             {
                 case "Connections":
-                    return "连接 配对 设备 二维码 QR Aries 服务器 URI 端口 同步 广播 CPU 内存 GPU 网络 存储";
+                    return "连接 配对 设备 二维码 QR Remote 远程 手机 服务器 URI 端口 同步 广播 CPU 内存 GPU 网络 存储";
                 case "General":
                     return "常规 启动 自启 端口 port 语言";
                 case "Theme":

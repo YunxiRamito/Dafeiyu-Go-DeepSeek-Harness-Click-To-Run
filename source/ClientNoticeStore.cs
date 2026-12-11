@@ -11,7 +11,7 @@ namespace DeepSeekHarnessLauncher
 {
     internal sealed class ClientNoticeSettings
     {
-        public string BaseUrl { get; set; } = "https://202.189.21.218:8787";
+        public string BaseUrl { get; set; } = BackendDownloadSource.BaseUrl;
         public int PollIntervalSeconds { get; set; } = 60;
         public int HeartbeatIntervalSeconds { get; set; } = 60;
         public bool TelemetryEnabled { get; set; } = true;
@@ -46,9 +46,15 @@ namespace DeepSeekHarnessLauncher
         internal static ClientNoticeStore ForLauncher() { return new ClientNoticeStore(LauncherSettingsStore.DirectoryPath); }
         internal ClientNoticeSettings LoadSettings()
         {
-            lock (Gate) return File.Exists(_settingsPath)
-                ? JsonSerializer.Deserialize<ClientNoticeSettings>(File.ReadAllText(_settingsPath, Encoding.UTF8), Options) ?? new ClientNoticeSettings()
-                : new ClientNoticeSettings();
+            lock (Gate)
+            {
+                var settings = File.Exists(_settingsPath)
+                    ? JsonSerializer.Deserialize<ClientNoticeSettings>(File.ReadAllText(_settingsPath, Encoding.UTF8), Options) ?? new ClientNoticeSettings()
+                    : new ClientNoticeSettings();
+                if (String.IsNullOrWhiteSpace(settings.BaseUrl) || BackendDownloadSource.IsLegacyBackendUrl(settings.BaseUrl))
+                    settings.BaseUrl = BackendDownloadSource.BaseUrl;
+                return settings;
+            }
         }
         internal void SaveSettings(ClientNoticeSettings settings)
         { lock (Gate) Save(_settingsPath, settings ?? throw new ArgumentNullException(nameof(settings))); }

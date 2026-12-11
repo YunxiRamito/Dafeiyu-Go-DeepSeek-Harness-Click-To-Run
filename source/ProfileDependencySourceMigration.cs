@@ -260,9 +260,8 @@ namespace DeepSeekHarnessLauncher
             string value = source.Trim();
             if (value.StartsWith("git+https://", StringComparison.OrdinalIgnoreCase)
                 && Uri.TryCreate(value.Substring(4), UriKind.Absolute, out Uri gitUri)
-                && (gitUri.Host.Equals("202.189.21.218", StringComparison.OrdinalIgnoreCase)
-                    || gitUri.Host.Equals("api.ramirinko.top", StringComparison.OrdinalIgnoreCase))
-                && gitUri.Port == 8787 && gitUri.AbsolutePath.StartsWith("/api/git/", StringComparison.OrdinalIgnoreCase))
+                && IsBackendHostAndPort(gitUri)
+                && gitUri.AbsolutePath.StartsWith("/api/git/", StringComparison.OrdinalIgnoreCase))
             {
                 string path = gitUri.AbsolutePath.Substring("/api/git/".Length).Trim('/');
                 if (path.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) path = path.Substring(0, path.Length - 4);
@@ -283,9 +282,8 @@ namespace DeepSeekHarnessLauncher
                 return alias + canonical;
             }
             if (Uri.TryCreate(value, UriKind.Absolute, out Uri uri)
-                && (uri.Host.Equals("202.189.21.218", StringComparison.OrdinalIgnoreCase)
-                    || uri.Host.Equals("api.ramirinko.top", StringComparison.OrdinalIgnoreCase))
-                && uri.Port == 8787 && uri.AbsolutePath.StartsWith("/api/", StringComparison.Ordinal))
+                && IsBackendHostAndPort(uri)
+                && uri.AbsolutePath.StartsWith("/api/", StringComparison.Ordinal))
             {
                 if (uri.AbsolutePath.StartsWith("/api/git/", StringComparison.OrdinalIgnoreCase))
                 {
@@ -305,11 +303,22 @@ namespace DeepSeekHarnessLauncher
                 if (uri.AbsolutePath.StartsWith("/api/npm/", StringComparison.OrdinalIgnoreCase))
                     return "https://registry.npmjs.org/" + uri.AbsolutePath.Substring("/api/npm/".Length) + uri.Query;
             }
-            if (uri != null && (uri.Host.Equals("202.189.21.218", StringComparison.OrdinalIgnoreCase)
-                || uri.Host.Equals("api.ramirinko.top", StringComparison.OrdinalIgnoreCase)))
+            if (uri != null && IsKnownBackendHost(uri))
                 throw new InvalidDataException("无法安全还原后端 URL：" + source);
             return source;
         }
+
+        private static bool IsBackendHostAndPort(Uri uri)
+            => uri != null
+                && ((uri.Host.Equals("dafeiyugo.ramirinko.top", StringComparison.OrdinalIgnoreCase) && uri.IsDefaultPort)
+                    || ((uri.Host.Equals("202.189.21.218", StringComparison.OrdinalIgnoreCase)
+                        || uri.Host.Equals("api.ramirinko.top", StringComparison.OrdinalIgnoreCase)) && uri.Port == 8787));
+
+        private static bool IsKnownBackendHost(Uri uri)
+            => uri != null
+                && (uri.Host.Equals("dafeiyugo.ramirinko.top", StringComparison.OrdinalIgnoreCase)
+                    || uri.Host.Equals("202.189.21.218", StringComparison.OrdinalIgnoreCase)
+                    || uri.Host.Equals("api.ramirinko.top", StringComparison.OrdinalIgnoreCase));
 
         private static void AtomicReplace(string path, string content)
         {

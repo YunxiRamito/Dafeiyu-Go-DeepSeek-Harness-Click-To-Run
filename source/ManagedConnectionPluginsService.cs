@@ -52,7 +52,7 @@ internal static class ManagedConnectionPluginsService
     private static readonly Regex VersionPattern = new(@"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z");
     private static Definition Define(string id) => id switch
     {
-        "connect" => new(id, "dafeiyu-go-connect", "connection-plugin", ConnectionPipeServer.Protocol),
+        "connect" => new(id, "dafeiyu-go-connect", "connection-plugin", "dafeiyu-go.connection.v1"),
         "mobile-ui" => new(id, "dafeiyu-mobile-ui", "mobile-ui-plugin", "dafeiyu-go.mobile-ui.v1"),
         _ => throw new ArgumentException("未知的连接页插件。")
     };

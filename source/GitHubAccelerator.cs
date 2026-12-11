@@ -24,7 +24,7 @@ namespace DeepSeekHarnessLauncher
             new AcceleratorSource
             {
                 Id = "backend", Name = "后端服务器加速",
-                Prefix = "https://202.189.21.218:8787/api/download?url=", SupportsRanges = true
+                Prefix = BackendDownloadSource.BaseUrl + "/api/download?url=", SupportsRanges = true
             },
             new AcceleratorSource
             {

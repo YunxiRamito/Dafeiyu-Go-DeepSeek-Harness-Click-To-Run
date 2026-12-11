@@ -476,18 +476,15 @@ namespace DeepSeekHarnessLauncher
         {
             settings.SchemaVersion = 2;
             settings.PageOpenMode = NormalizeChoice(settings.PageOpenMode, "Window", "Browser", "Window");
-            settings.AriesServerUrl = String.IsNullOrWhiteSpace(settings.AriesServerUrl)
-                ? LauncherSettings.DefaultAriesServerUrl : settings.AriesServerUrl.Trim();
-            settings.AriesDeviceName = String.IsNullOrWhiteSpace(settings.AriesDeviceName)
-                ? Environment.MachineName : settings.AriesDeviceName.Trim();
-            if (settings.AriesDeviceName.Length > 120)
-                settings.AriesDeviceName = settings.AriesDeviceName.Substring(0, 120);
-            settings.AriesDeviceId ??= String.Empty;
-            // Connection owns DSH workspace/session access and web broadcasting.
-            // Retired folder-sync toggles must not disable an existing pairing.
-            settings.AriesSyncWorkspace = String.Empty;
-            settings.AriesSyncWorkspaceEnabled = true;
-            settings.DshWebBroadcastEnabled = true;
+            if (String.IsNullOrWhiteSpace(settings.DeveloperCenterBaseUrl)
+                || BackendDownloadSource.IsLegacyBackendUrl(settings.DeveloperCenterBaseUrl.Trim()))
+            {
+                settings.DeveloperCenterBaseUrl = BackendDownloadSource.BaseUrl;
+            }
+            else
+            {
+                settings.DeveloperCenterBaseUrl = settings.DeveloperCenterBaseUrl.Trim().TrimEnd('/');
+            }
             settings.PortMode = NormalizeChoice(
                 settings.PortMode,
                 "Fixed",

@@ -17,7 +17,7 @@ namespace DeepSeekHarnessLauncher
 {
     internal sealed partial class SettingsWindow
     {
-        private const string FeedbackEndpoint = "https://202.189.21.218:8787";
+        private const string FeedbackEndpoint = BackendDownloadSource.BaseUrl;
         private event Action FeedbackAccentChanged = delegate { };
         private List<FeedbackModel> _feedbackItems = new List<FeedbackModel>();
         private CancellationTokenSource _feedbackCancellation;

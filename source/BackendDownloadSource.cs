@@ -12,9 +12,8 @@ namespace DeepSeekHarnessLauncher
 {
     internal static class BackendDownloadSource
     {
-        internal const string BaseUrl = "https://202.189.21.218:8787";
+        internal const string BaseUrl = "https://dafeiyugo.ramirinko.top";
         internal const string SourceId = "backend";
-        private const string Pin = "2c72728755267c607124b2ac86e431743c34af5c6069aa22bbcc401e0f626f0b";
         private static readonly object CertificateGate = new object();
 
         internal static bool IsSelected(LauncherSettings settings)
@@ -23,8 +22,13 @@ namespace DeepSeekHarnessLauncher
 
         internal static bool IsBackendUrl(string url)
             => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https"
-                && (uri.Host == "202.189.21.218" || uri.Host == "api.ramirinko.top") && uri.Port == 8787 && string.IsNullOrEmpty(uri.UserInfo)
+                && uri.Host.Equals("dafeiyugo.ramirinko.top", StringComparison.OrdinalIgnoreCase) && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo)
                 && (uri.AbsolutePath.StartsWith("/api/", StringComparison.Ordinal) || uri.AbsolutePath.StartsWith("/health/", StringComparison.Ordinal));
+
+        internal static bool IsLegacyBackendUrl(string url)
+            => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https"
+                && (uri.Host.Equals("202.189.21.218", StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("api.ramirinko.top", StringComparison.OrdinalIgnoreCase))
+                && uri.Port == 8787 && string.IsNullOrEmpty(uri.UserInfo);
 
         internal static string Wrap(string url)
         {
@@ -51,7 +55,7 @@ namespace DeepSeekHarnessLauncher
         /// </summary>
         internal static string Unwrap(string url)
         {
-            if (!IsBackendUrl(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return url;
+            if ((!IsBackendUrl(url) && !IsLegacyBackendUrl(url)) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return url;
             if (uri.AbsolutePath != "/api/download" && uri.AbsolutePath != "/api/fetch") return url;
             string[] parameters = uri.Query.TrimStart('?').Split('&');
             foreach (string parameter in parameters)
@@ -110,40 +114,13 @@ namespace DeepSeekHarnessLauncher
         }
 
         private static bool Validate(X509Certificate2 certificate, SslPolicyErrors errors)
-        {
-            try
-            {
-                return certificate != null && CryptographicOperations.FixedTimeEquals(
-                    SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo()), Convert.FromHexString(Pin));
-            }
-            catch { return false; }
-        }
+            => certificate != null && errors == SslPolicyErrors.None;
 
         internal static string CertificateFile()
         {
             lock (CertificateGate)
             {
-                string path = Path.Combine(Path.GetTempPath(), "Dafeiyu-Go", "backend-ca.pem");
-                string trusted = null;
-                using (var handler = new HttpClientHandler { AllowAutoRedirect = false })
-                {
-                    handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
-                    {
-                        if (!Validate(certificate, errors)) return false;
-                        trusted = certificate.ExportCertificatePem(); return true;
-                    };
-                    using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) })
-                    using (var response = http.GetAsync(BaseUrl + "/api/download/ca", HttpCompletionOption.ResponseContentRead).GetAwaiter().GetResult())
-                    { response.EnsureSuccessStatusCode(); trusted = response.Content.ReadAsStringAsync().GetAwaiter().GetResult(); }
-                }
-                if (trusted == null) throw new InvalidOperationException("后端服务器证书校验失败。");
-                var certificates = new X509Certificate2Collection(); certificates.ImportFromPem(trusted);
-                if (certificates.Count == 0 || !System.Linq.Enumerable.Any(System.Linq.Enumerable.Cast<X509Certificate2>(certificates),
-                    cert => System.Linq.Enumerable.Any(System.Linq.Enumerable.OfType<X509BasicConstraintsExtension>(cert.Extensions), extension => extension.CertificateAuthority)))
-                    throw new InvalidOperationException("后端服务器 CA 无效。");
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, trusted);
-                return path;
+                return null;
             }
         }
     }

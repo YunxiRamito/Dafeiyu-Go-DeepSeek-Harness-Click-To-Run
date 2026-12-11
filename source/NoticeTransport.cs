@@ -33,20 +33,12 @@ namespace DeepSeekHarnessLauncher
         }
 
         internal static bool ValidateCertificate(Uri endpoint, X509Certificate2 certificate, SslPolicyErrors errors)
-            => ValidateCertificate(endpoint, certificate, errors, PinnedPublicKeyHash);
+            => ValidateCertificate(endpoint, certificate, errors, null);
 
         internal static bool ValidateCertificate(Uri endpoint, X509Certificate2 certificate, SslPolicyErrors errors, string pinnedHash)
         {
             if (endpoint == null || certificate == null || endpoint.Scheme != Uri.UriSchemeHttps) return false;
-            if ((endpoint.Host != "202.189.21.218" && endpoint.Host != "api.ramirinko.top") || endpoint.Port != 8787) return errors == SslPolicyErrors.None;
-            try
-            {
-                byte[] expected = Convert.FromHexString(pinnedHash);
-                byte[] actual = SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo());
-                return expected.Length == actual.Length && CryptographicOperations.FixedTimeEquals(expected, actual);
-            }
-            catch (Exception error) when (error is CryptographicException || error is FormatException || error is ArgumentException)
-            { return false; }
+            return errors == SslPolicyErrors.None;
         }
     }
 
@@ -71,8 +63,8 @@ namespace DeepSeekHarnessLauncher
             Uri uri = request.RequestUri;
             bool retryable = (request.Method == HttpMethod.Get || request.Method == HttpMethod.Head)
                 && request.Content == null && uri != null && uri.Scheme == Uri.UriSchemeHttps
-                && (uri.Host == "202.189.21.218" || uri.Host == "api.ramirinko.top")
-                && uri.Port == 8787 && String.IsNullOrEmpty(uri.UserInfo);
+                && uri.Host.Equals("dafeiyugo.ramirinko.top", StringComparison.OrdinalIgnoreCase)
+                && uri.IsDefaultPort && String.IsNullOrEmpty(uri.UserInfo);
             if (!retryable) return await _primary.SendAsync(request, token).ConfigureAwait(false);
 
             Exception firstError = null;
