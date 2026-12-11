@@ -1,0 +1,11 @@
+{
+  "version": "1.8.8",
+  "sha256": "0223ede48fb155e411995c23cd5b9e85e659b82e913e32064bcecca0286cc513",
+  "subDirectory": "",
+  "assets": {
+    "github": "https://github.com/YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run/releases/download/v1.8.8/Dafeiyu-GO.1.8.8.zip",
+    "mirrors": []
+  },
+  "notes": "**启动器 · 2026-12-11 · 已发布**\n\n- 移除本地 DSH 服务地址对 `/?token=...` 的强制校验与拼接，统一使用干净的 `http://127.0.0.1:<port>/`，修复新版 DSH 下「模型」设置页提示「DSH 服务尚未提供有效的本机授权地址」的问题。",
+  "releasedAt": "2026-12-11T13:01:12.2932317Z"
+}

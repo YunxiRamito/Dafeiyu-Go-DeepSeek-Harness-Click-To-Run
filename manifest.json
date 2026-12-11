@@ -1,11 +1,11 @@
 {
-  "version": "1.8.7",
-  "sha256": "d21cb345e116e8dc7a6b79184b3187a0ed39b3116174afd5a34f76821f8d7c31",
+  "version": "1.8.8",
+  "sha256": "0223ede48fb155e411995c23cd5b9e85e659b82e913e32064bcecca0286cc513",
   "subDirectory": "",
   "assets": {
-    "github": "https://github.com/YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run/releases/download/v1.8.7/Dafeiyu-GO.1.8.7.zip",
+    "github": "https://github.com/YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run/releases/download/v1.8.8/Dafeiyu-GO.1.8.8.zip",
     "mirrors": []
   },
-  "notes": "**启动器 · 2026-12-11 · 已发布**\n\n- 后端 API 迁移至标准 HTTPS 域名 `https://dafeiyugo.ramirinko.top`（自动兼容迁移旧本地设置中的旧 IP 端口地址，使用系统标准 CA 校验）。\n- 清理已退役的旧 Aries 互联源码与测试。",
-  "releasedAt": "2026-12-11T12:34:25.1078083Z"
+  "notes": "**启动器 · 2026-12-11 · 已发布**\n\n- 移除本地 DSH 服务地址对 `/?token=...` 的强制校验与拼接，统一使用干净的 `http://127.0.0.1:<port>/`，修复新版 DSH 下「模型」设置页提示「DSH 服务尚未提供有效的本机授权地址」的问题。",
+  "releasedAt": "2026-12-11T13:01:12.2932317Z"
 }
