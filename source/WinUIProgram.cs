@@ -43,7 +43,7 @@ namespace DeepSeekHarnessLauncher
     {
         public const string Title = "Dafeiyu-Go";
         public const string EnglishTitle = "Dafeiyu-Go";
-        public const string Version = "1.8.7";
+        public const string Version = "1.8.8";
         public const string Repository = "YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run";
         public const string LegacyRepository = "YunxiRamito/DSH-Launcher";
         public const string UserAgent = "Dafeiyu-Go/" + Version;
@@ -988,7 +988,7 @@ namespace DeepSeekHarnessLauncher
                 string value = File.ReadAllText(path, Encoding.UTF8).Trim();
                 if (IsLocalServiceUrl(value))
                 {
-                    return value;
+                    return ServicePageUrl.StripToken(value);
                 }
             }
             catch
@@ -3431,7 +3431,9 @@ namespace DeepSeekHarnessLauncher
                 {
                     Settings = _settings,
                     GetNoticePresence = () => _noticePresence,
-                    GetServiceUrl = () => _serviceUrl,
+                    GetServiceUrl = () => ServicePageUrl.IsUsable(_serviceUrl, _port)
+                        ? ServicePageUrl.StripToken(_serviceUrl)
+                        : (_serviceRunning && _port > 0 ? Program.BuildServiceUrl(_port) : null),
                     GetDeepSeekBalance = () => _lastBalanceText,
                     SetPresencePollingEnabled = SetSettingsPresencePolling,
                     NoticeSettingsChanged = NoticeSettingsChanged,
@@ -5924,18 +5926,18 @@ namespace DeepSeekHarnessLauncher
 
         private void CaptureServiceUrl(string line)
         {
-            // DSH 启动时会把带 token 的地址打到 stdout。端口不一定是我们起的那个,
-            // 所以这里按正则抓,不写死 8787。
+            // 抓取 DSH 启动时打印的本机地址并去掉任何 ?token=... 参数，统一使用干净本机根地址。
             System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(
                 line,
-                @"https?://(?:127\.0\.0\.1|localhost):(?<port>\d{2,5})/\?token=(?<token>[^\s""'<>]+)",
+                @"https?://(?:127\.0\.0\.1|localhost):(?<port>\d{2,5})(?:/(?:\?token=[^\s""'<>]+)?)?",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (!match.Success)
             {
                 return;
             }
 
-            string value = match.Value.TrimEnd('.', ',', ';', '"', '\'');
+            string raw = match.Value.TrimEnd('.', ',', ';', '"', '\'');
+            string value = ServicePageUrl.StripToken(raw);
 
             int reportedPort;
             if (int.TryParse(match.Groups["port"].Value, out reportedPort) && reportedPort > 0)
@@ -6097,7 +6099,9 @@ namespace DeepSeekHarnessLauncher
             _autoOpenPageTimer?.Stop();
             if (_exiting) return;
             _pendingOpenAfterStartup = true;
-            string currentUrl = _serviceUrl;
+            string currentUrl = ServicePageUrl.IsUsable(_serviceUrl, _port)
+                ? ServicePageUrl.StripToken(_serviceUrl)
+                : (_port > 0 ? Program.BuildServiceUrl(_port) : null);
             int generation = Volatile.Read(ref _serviceGeneration);
             if (_serviceRunning && !_startupInProgress && !_dshUpdateInProgress && !_openPageProbeInProgress
                 && ServicePageUrl.IsUsable(currentUrl, _port))
@@ -6134,11 +6138,9 @@ namespace DeepSeekHarnessLauncher
 
                 int currentGeneration = Volatile.Read(ref _serviceGeneration);
                 int port = _port;
-                string url = _serviceUrl;
-                if (!ServicePageUrl.IsUsable(url, _port) && !_serviceStartedByUs)
-                {
-                    url = Program.ReadLastUrl();
-                }
+                string url = ServicePageUrl.IsUsable(_serviceUrl, port)
+                    ? ServicePageUrl.StripToken(_serviceUrl)
+                    : (port > 0 ? Program.BuildServiceUrl(port) : null);
 
                 if (!ServicePageUrl.IsUsable(url, port))
                 {

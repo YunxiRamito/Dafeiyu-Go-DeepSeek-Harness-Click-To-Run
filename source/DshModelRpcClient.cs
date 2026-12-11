@@ -37,14 +37,11 @@ namespace DeepSeekHarnessLauncher
             if (String.IsNullOrWhiteSpace(endpoint) || !EndpointPattern.IsMatch(endpoint))
                 throw new DshModelRpcException("DSH 管理接口地址无效。");
 
-            // DSH 1.7's browser-auth contract exchanges ?token=... at GET /,
-            // responds with 303 + Set-Cookie, then redirects to a clean URL.
-            // Do not follow the redirect: HttpClient's CookieContainer captures
-            // the session cookie from this response for the following POST.
+            // Establish local session at GET / without passing any query token.
             UriBuilder bootstrapBuilder = new UriBuilder(root)
             {
                 Path = "/",
-                Query = root.Query.TrimStart('?'),
+                Query = String.Empty,
                 Fragment = String.Empty
             };
             using (HttpResponseMessage bootstrap = await _httpClient.GetAsync(bootstrapBuilder.Uri))
