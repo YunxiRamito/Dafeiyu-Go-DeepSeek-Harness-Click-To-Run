@@ -1,0 +1,11 @@
+{
+  "version": "1.8.7",
+  "sha256": "d21cb345e116e8dc7a6b79184b3187a0ed39b3116174afd5a34f76821f8d7c31",
+  "subDirectory": "",
+  "assets": {
+    "github": "https://github.com/YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run/releases/download/v1.8.7/Dafeiyu-GO.1.8.7.zip",
+    "mirrors": []
+  },
+  "notes": "**启动器 · 2026-12-11 · 已发布**\n\n- 后端 API 迁移至标准 HTTPS 域名 `https://dafeiyugo.ramirinko.top`（自动兼容迁移旧本地设置中的旧 IP 端口地址，使用系统标准 CA 校验）。\n- 清理已退役的旧 Aries 互联源码与测试。",
+  "releasedAt": "2026-12-11T12:34:25.1078083Z"
+}
