@@ -45,6 +45,18 @@ namespace DeepSeekHarnessLauncher
         private readonly Queue<string> _pendingStartupLines = new Queue<string>();
         private string _lastQueuedStartupLine;
         private readonly StackPanel _startupBrand;
+        private readonly StackPanel _startupRecovery = new StackPanel
+        {
+            Spacing = 14, MaxWidth = 450, Margin = new Thickness(22),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        private readonly TextBlock _recoveryHint = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center
+        };
+        private readonly Button _retryPage = new Button { Content = "重新加载" };
+        private readonly Button _externalPage = new Button { Content = "用浏览器打开" };
         private readonly Grid _whaleContainer;
         private readonly Grid _whale;
         private readonly Grid _whaleSweep;
@@ -284,7 +296,28 @@ namespace DeepSeekHarnessLauncher
             _startupLog.SizeChanged += OnStartupLogSizeChanged;
             _startupTerminal.Children.Add(_startupScroll);
             _startupPanel.Children.Add(_startupTerminal);
+            _startupRecovery.Children.Add(new TextBlock { Text = "这次没能顺利打开", FontSize = 22,
+                TextAlignment = TextAlignment.Center, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            _startupRecovery.Children.Add(_recoveryHint);
+            var recoveryActions = new StackPanel { Spacing = 8, Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center };
+            _retryPage.Click += (_, _) => Reload();
+            _externalPage.Click += (_, _) => OpenBrowser(_target, true);
+            AutomationProperties.SetAutomationId(_retryPage, "DshWindow.RetryLoad");
+            AutomationProperties.SetAutomationId(_externalPage, "DshWindow.BrowserFallback");
+            recoveryActions.Children.Add(_retryPage);
+            recoveryActions.Children.Add(_externalPage);
+            if (openSettings != null)
+            {
+                var settingsButton = new Button { Content = "打开设置" };
+                settingsButton.Click += (_, _) => InvokeHostCommand(openSettings, "设置");
+                recoveryActions.Children.Add(settingsButton);
+            }
+            _startupRecovery.Children.Add(recoveryActions);
+            _startupPanel.Children.Add(_startupRecovery);
             _startupPanel.SizeChanged += OnStartupSizeChanged;
+            // Keep recovery controls ahead of the hidden browser in keyboard and accessibility order.
+            Canvas.SetZIndex(_startupPanel, 1);
             _page.Children.Add(_startupPanel);
             Content = _surface;
             SetTitleBar(_titleBar);
@@ -378,6 +411,7 @@ namespace DeepSeekHarnessLauncher
             if (!initial && !_navigation.Request(url, _initializing) && (!_startup.Visible || _initializing)) return;
             _policy.RememberInternalUrl(url);
             _target = url;
+            if (_startup.Failed) BeginStartup("正在重新连接", "正在打开新的会话页面…");
             FinishStartup();
             _browser.IsEnabled = true;
             if (_core != null && !_navigation.NeedsRecreation) NavigateCore();
@@ -460,6 +494,16 @@ namespace DeepSeekHarnessLauncher
             }
             _startupProgressTitle = title == null ? String.Empty : title.Substring(0, Math.Min(title.Length, 256));
             _startupProgressDetail = detail == null ? String.Empty : detail.Substring(0, Math.Min(detail.Length, 4096));
+            _startupBrand.Visibility = failed ? Visibility.Collapsed : Visibility.Visible;
+            _startupRecovery.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+            if (failed)
+            {
+                _recoveryHint.Text = _target == null
+                    ? (String.IsNullOrWhiteSpace(detail) ? "请在设置里检查 DSH 的安装位置，您的会话仍保存在本机。" : detail)
+                    : "请确认本地服务正在运行，再重新加载或用浏览器打开。";
+                _retryPage.Visibility = _externalPage.Visibility = _target == null ? Visibility.Collapsed : Visibility.Visible;
+                Fade(_startupRecovery, 1, 160);
+            }
             UpdateStartupProgress(failed);
             _statusPanel.Visibility = Visibility.Collapsed;
             _loading.Visibility = Visibility.Collapsed;
@@ -468,7 +512,7 @@ namespace DeepSeekHarnessLauncher
 
         private void UpdateStartupProgress(bool urgent = false)
         {
-            if (!_startupProgressVisible || !_startup.Visible)
+            if (!_startupProgressVisible || !_startup.Visible || _startup.Failed)
             {
                 ClearStartupProgress();
                 return;
@@ -588,13 +632,13 @@ namespace DeepSeekHarnessLauncher
             _startupProbeStartupVersion = startupVersion;
             try
             {
-                // NavigationCompleted precedes SPA mount. Keep the first reveal stable for at least 2 seconds.
-                await Task.Delay(2200, _lifetime.Token);
-                for (int attempt = 0; attempt < 100; attempt++)
+                // NavigationCompleted precedes SPA mount. Bound even a stalled renderer call.
+                var deadline = Environment.TickCount64 + 27000;
+                while (Environment.TickCount64 < deadline)
                 {
                     if (_closed || documentVersion != _documentVersion || startupVersion != _startup.Version
                         || !_navigation.IsCurrentCore(core) || _startup.Failed) return;
-                    string ready = await core.ExecuteScriptAsync(@"(() => {
+                    async Task<string> ProbeAsync() => await core.ExecuteScriptAsync(@"(() => {
                         if (document.readyState !== 'complete') return false;
                         const root = document.querySelector('#root, #app, [data-shell-overlay]') || document.body;
                         if (!root) return false;
@@ -602,6 +646,8 @@ namespace DeepSeekHarnessLauncher
                             .some(node => { const r = node.getBoundingClientRect(); const s = getComputedStyle(node);
                                 return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; });
                     })()");
+                    var remaining = Math.Max(1L, deadline - Environment.TickCount64);
+                    string ready = await ProbeAsync().WaitAsync(TimeSpan.FromMilliseconds(remaining), _lifetime.Token);
                     if (_closed || documentVersion != _documentVersion || startupVersion != _startup.Version
                         || !_navigation.IsCurrentCore(core) || _startup.Failed) return;
                     if (ready == "true")
@@ -816,7 +862,7 @@ namespace DeepSeekHarnessLauncher
             // attachment validation/upload; do not synthesize files or intercept their events.
             _webView = new WebView2 { AllowDrop = true, HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch, Opacity = _startup.Visible ? 0 : 1 };
-            _page.Children.Insert(0, _webView);
+            _page.Children.Add(_webView);
             ApplyWebTheme();
         }
 
@@ -910,6 +956,7 @@ namespace DeepSeekHarnessLauncher
             catch (Exception exception)
             {
                 _navigation.Fail(true);
+                if (_startup.Visible) ReportStartup("页面没有打开", "请重新加载页面，或在浏览器中打开。", true);
                 SetStatus("页面无法打开。请点击刷新重试，或在浏览器中打开。", false);
                 SafeLog("[window] Navigation failed: " + exception.GetType().Name + ".");
             }
@@ -965,7 +1012,11 @@ namespace DeepSeekHarnessLauncher
                 SetStatus("页面加载失败，请确认 DSH 服务已启动，再点击刷新。", false);
                 SafeLog("[window] Page load failed: " + args.WebErrorStatus + "; HTTP " + args.HttpStatusCode + ".");
             }
-            else SetStatus("页面加载已取消。", false);
+            else
+            {
+                if (_startup.Visible) ReportStartup("页面加载已取消", "您可以重新加载页面。", true);
+                SetStatus("页面加载已取消。", false);
+            }
         }
 
         private void OnDomContentLoaded(CoreWebView2 sender, CoreWebView2DOMContentLoadedEventArgs args)
@@ -1157,7 +1208,7 @@ namespace DeepSeekHarnessLauncher
             if (!_navigation.ProcessFailed(sender, recovery)) return;
             if (recovery == DshWindowProcessRecovery.Recreate || recovery == DshWindowProcessRecovery.Navigate)
             {
-                if (_startup.Visible) ReportStartup("Page process failed", "Refresh from the application menu to reload DSH.", true);
+                ReportStartup("页面进程已退出", "您可以重新加载页面或使用浏览器继续。", true);
                 _documentVersion++;
                 _permissionDialog?.Hide();
                 SetStatus("页面进程异常，请点击刷新重新加载，或在浏览器中打开。", false);

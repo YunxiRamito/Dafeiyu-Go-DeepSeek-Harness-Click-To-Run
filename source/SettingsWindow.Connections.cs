@@ -158,7 +158,8 @@ namespace DeepSeekHarnessLauncher
         private void RemoteLocal_Click(object sender, RoutedEventArgs args)
         {
             string url = _host.GetServiceUrl();
-            if (!String.IsNullOrWhiteSpace(url)) OpenUrl(url);
+            // The generic link helper includes the full URL in error diagnostics.
+            if (!String.IsNullOrWhiteSpace(url)) Program.OpenBrowserPage(url);
             else ShowRemoteNotice("请先启动 DSH", "启动后打开 DSH，从侧边栏进入 Remote。", InfoBarSeverity.Informational);
         }
 

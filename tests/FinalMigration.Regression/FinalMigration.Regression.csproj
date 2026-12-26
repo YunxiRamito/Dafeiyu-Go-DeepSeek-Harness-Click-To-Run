@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <MigrationRoot>$(MSBuildProjectDirectory)\..\..\source\Backup\FinalMigration</MigrationRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MigrationRoot)\*.cs" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)FinalMigrationTemplate\OfficialDshRestore.exe" LogicalName="DshInstaller.OfficialDshRestore.exe" />
+  </ItemGroup>
+  <Target Name="BuildFinalMigrationTemplate" BeforeTargets="PrepareForBuild">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MigrationRoot)\build.ps1&quot; -OutputDirectory &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)FinalMigrationTemplate'))&quot;" />
+  </Target>
+</Project>

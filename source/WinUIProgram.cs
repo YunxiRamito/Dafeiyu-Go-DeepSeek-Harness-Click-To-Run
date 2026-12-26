@@ -43,7 +43,7 @@ namespace DeepSeekHarnessLauncher
     {
         public const string Title = "Dafeiyu-Go";
         public const string EnglishTitle = "Dafeiyu-Go";
-        public const string Version = "1.8.8";
+        public const string Version = "1.8.9";
         public const string Repository = "YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run";
         public const string LegacyRepository = "YunxiRamito/DSH-Launcher";
         public const string UserAgent = "Dafeiyu-Go/" + Version;
@@ -54,6 +54,12 @@ namespace DeepSeekHarnessLauncher
     {
         private const string MutexName = @"Local\DeepSeekHarness.Launcher";
         private const string OpenPageEventName = @"Local\DeepSeekHarness.OpenPage";
+        private const string MigrationEventName = @"Local\DeepSeekHarness.OpenMigration";
+        private static bool _migrationOnly;
+        private static bool _migrationStarting;
+        private static SettingsWindow _standaloneMigration;
+        private static EventWaitHandle _migrationEvent;
+        private static RegisteredWaitHandle _migrationWait;
         private const string ElevatedArgument = "--elevated";
 
         // 自启参数：带上这些参数启动时只驻留托盘，不自动弹浏览器
@@ -185,6 +191,7 @@ namespace DeepSeekHarnessLauncher
             }
             _startupLaunch = HasAnyCommandLineArgument(
                 new string[] { "--startup" });
+            _migrationOnly = !_settingsPreview && HasCommandLineArgument("--migration");
             _restoreApplicationWindow = HasAnyCommandLineArgument(new[] { "--restore-application-window" });
             _credentialRecovery = HasAnyCommandLineArgument(
                 new string[] { "--credential-recovery" });
@@ -214,7 +221,8 @@ namespace DeepSeekHarnessLauncher
                 {
                     if (!_settingsPreview)
                     {
-                        SignalExistingInstance();
+                        if (_migrationOnly) SignalMigration();
+                        else SignalExistingInstance();
                     }
 
                     return;
@@ -256,6 +264,8 @@ namespace DeepSeekHarnessLauncher
                         _application = new App();
                     });
                     _pendingOpenPageEvent = null;
+                    _migrationWait?.Unregister(null);
+                    _migrationEvent?.Dispose();
                 }
 
                 _officialBootstrap?.Dispose();
@@ -428,30 +438,183 @@ namespace DeepSeekHarnessLauncher
                     _settingsPreviewWindow = null;
                     ExitProcess(0);
                 };
-                _settingsPreviewWindow.ShowWindow(_settingsPreviewPage);
+                bool previewMigration = String.Equals(_settingsPreviewPage, "Migration", StringComparison.OrdinalIgnoreCase);
+                _settingsPreviewWindow.ShowWindow(previewMigration ? "Home" : _settingsPreviewPage);
+                if (previewMigration)
+                    _ = ShowMigrationWhenReadyAsync(_settingsPreviewWindow);
                 return;
             }
 
             DispatcherQueue dispatcherQueue = DispatcherQueue.GetForCurrentThread();
             EnsureXamlControlsResources();
             LauncherContext.ApplyWindowAppearance(Settings);
+            _migrationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, MigrationEventName);
+            _migrationWait = ThreadPool.RegisterWaitForSingleObject(_migrationEvent,
+                (_, _) => dispatcherQueue.TryEnqueue(OpenMigrationRequest), null, Timeout.Infinite, false);
+            if (LauncherStartupPolicy.OfferMigration(_migrationOnly,
+                _startupLaunch || NoBrowser || HasCommandLineArgument("-startup"), Settings.FinalMigrationWelcomeSeen))
+            {
+                dispatcherQueue.TryEnqueue(() => RunStandaloneMigration(dispatcherQueue, _migrationOnly));
+                return;
+            }
+            StartLauncher(dispatcherQueue);
+        }
+
+        // Run before DSH/Node preflight. A missing runtime must not strand the user's data.
+        private static async void RunStandaloneMigration(DispatcherQueue dispatcherQueue, bool migrationOnly)
+        {
+            if (_migrationStarting) return;
+            _migrationStarting = true;
+            bool resume = false;
+            try
+            {
+                // The source picker remains available even if the runtime is gone.
+                // Don't replace a configured data location with a newly detected install.
+                if (String.IsNullOrWhiteSpace(Settings.DshRoot))
+                {
+                    try { Settings.DshRoot = await Task.Run(() => LauncherLocator.FindRoot()); }
+                    catch (Exception ex) { WriteStartupDiagnostic("迁移来源自动检测失败：" + ex.GetType().Name); }
+                }
+                int held = 0;
+                var host = new SettingsWindowHost
+                {
+                    Settings = Settings,
+                    Log = WriteStartupDiagnostic,
+                    GetServiceStatus = () => "迁移模式 · 未启动服务",
+                    IsDshDataInUse = () => Volatile.Read(ref held) != 0 || ExternalDshActive(),
+                    TryBeginDshDataTransfer = () => !ExternalDshActive() && Interlocked.CompareExchange(ref held, 1, 0) == 0,
+                    EndDshDataTransfer = () => Interlocked.Exchange(ref held, 0),
+                    StopService = () => WinFormsMessageBox.Show("请先从原来的终端或应用正常退出 DSH，再返回这里重试。",
+                        Constants.Title, WinFormsMessageBoxButtons.OK, WinFormsMessageBoxIcon.Information)
+                };
+                _standaloneMigration = new SettingsWindow(IntPtr.Zero, host);
+                _standaloneMigration.ShowWindow("Home");
+                resume = LauncherStartupPolicy.ContinueAfterMigration(migrationOnly,
+                    await ShowMigrationWhenReadyAsync(_standaloneMigration));
+            }
+            catch (Exception error)
+            {
+                ReportMigrationFailure(error);
+                resume = !migrationOnly;
+            }
+            var owner = _standaloneMigration;
+            _standaloneMigration = null;
+            _migrationStarting = false;
+            if (resume)
+            {
+                // Keep a hidden native window until the normal shell or tray exists.
+                // Closing the last XAML window can shut down a browser-mode launch.
+                owner?.Close();
+                StartLauncher(dispatcherQueue, owner);
+            }
+            else
+            {
+                owner?.CloseStandaloneMigration();
+                _application.Exit();
+            }
+        }
+
+        private static bool ExternalDshActive()
+        {
+            // A separately started DSH can be writing data even before its port is listening.
+            if (!NativeDshProcessQuery.TryGetNodeProcessIds(out int[] pids)) return true;
+            foreach (int pid in pids)
+                if (NativeDshProcessQuery.TryReadProcessCommandLine(pid, out string command, out long created)
+                    && DshPortResolver.IsDshProcessCommandLine(command)
+                    && NativeDshProcessQuery.IsSameLiveProcess(pid, created)) return true;
+            return false;
+        }
+
+        internal static async Task<bool> ShowMigrationWhenReadyAsync(SettingsWindow window)
+        {
+            try
+            {
+                for (int i = 0; i < 120 && window.Content?.XamlRoot == null; i++)
+                    await Task.Delay(25);
+                if (window.Content?.XamlRoot == null)
+                    throw new InvalidOperationException("迁移窗口尚未加载完成。");
+                bool resume = await window.ShowFinalMigrationAsync();
+                if (!_settingsPreview && !Settings.FinalMigrationWelcomeSeen)
+                {
+                    Settings.FinalMigrationWelcomeSeen = true;
+                    LauncherSettingsStore.Save(Settings);
+                }
+                return resume;
+            }
+            catch (Exception error)
+            {
+                ReportMigrationFailure(error);
+                return true;
+            }
+        }
+
+        private static void ReportMigrationFailure(Exception error)
+        {
+            WriteStartupDiagnostic("打开迁移引导失败：" + error.GetType().Name);
+            WinFormsMessageBox.Show("未能打开迁移引导。请在设置首页重试，或在「更新 → 日志与备份」导出 DSH ZIP。请保留原数据。",
+                Constants.Title, WinFormsMessageBoxButtons.OK, WinFormsMessageBoxIcon.Warning);
+        }
+
+        private static void OpenMigrationRequest()
+        {
+            if (_standaloneMigration != null) _standaloneMigration.Activate();
+            else if (_currentContext != null) _currentContext.OpenMigration();
+            else if (_startupBootFailed) RunStandaloneMigration(DispatcherQueue.GetForCurrentThread(), true);
+            else WinFormsMessageBox.Show("启动器正在初始化。请稍后在设置首页打开迁移引导。",
+                Constants.Title, WinFormsMessageBoxButtons.OK, WinFormsMessageBoxIcon.Information);
+        }
+
+        private static void SignalMigration()
+        {
+            WindowForeground.AllowAnyProcess();
+            try
+            {
+                using var request = EventWaitHandle.OpenExisting(MigrationEventName);
+                request.Set();
+            }
+            catch (Exception)
+            {
+                // Never fall back to OpenPage: a pre-1.8.9 instance does not own this event.
+                WinFormsMessageBox.Show("已有启动器实例。请从托盘退出旧版，再打开迁移引导。",
+                    Constants.Title, WinFormsMessageBoxButtons.OK, WinFormsMessageBoxIcon.Information);
+            }
+        }
+
+        private static void StartLauncher(DispatcherQueue dispatcherQueue, SettingsWindow migrationOwner = null)
+        {
             bool applicationStartup = !NoBrowser && (RestoreApplicationWindow || Settings?.PageOpenMode == "Window");
             InfoWindowClient startupWindow = null;
-            if (applicationStartup)
+            if (applicationStartup && _startupApplicationWindow != null)
+            {
+                _startupApplicationWindow.BeginStartup("重新检查运行环境", "正在检查 DSH 与 Node.js 安装路径…");
+            }
+            else if (applicationStartup)
             {
                 _startupApplicationWindow = new DshWindow(null, Settings, WriteStartupDiagnostic, OpenBrowserPage,
-                    () => _currentContext?.OpenSettingsFromApplicationWindow(),
+                    () =>
+                    {
+                        if (_currentContext != null) _currentContext.OpenSettingsFromApplicationWindow();
+                        else if (_startupBootFailed) OpenMigrationRequest();
+                    },
                     () => _currentContext?.CheckUpdatesFromApplicationWindow("启动器/安装器"),
                     () => _currentContext?.CheckUpdatesFromApplicationWindow("DSH"),
                     () => _currentContext?.CheckUpdatesFromApplicationWindow("插件"),
-                    () => _currentContext?.RestartFromApplicationWindow(),
+                    () =>
+                    {
+                        if (_currentContext != null) _currentContext.RestartFromApplicationWindow();
+                        else if (_startupBootFailed && !_migrationStarting)
+                        {
+                            _startupBootFailed = false;
+                            StartLauncher(dispatcherQueue, migrationOwner);
+                        }
+                    },
                     () => _currentContext?.OpenServerSettingsFromApplicationWindow(),
                     () => _currentContext?.OpenAboutFromApplicationWindow());
                 _startupApplicationWindow.Closed += delegate
                 {
                     _startupApplicationWindow = null;
                     _startupWindowDismissed = true;
-                    if (_startupBootFailed && _currentContext == null) ExitProcess(1);
+                    if (_startupBootFailed && _currentContext == null && !_migrationStarting) ExitProcess(1);
                 };
                 _startupApplicationWindow.SetStartupProgressVisible(Settings?.ProgressReminder == true);
                 _startupApplicationWindow.ReportStartup("Checking runtime", "Native application window created. Resolving DSH and Node.js...");
@@ -468,25 +631,46 @@ namespace DeepSeekHarnessLauncher
             {
                 try
                 {
-                    await Task.Run(delegate { _resolvedRoot = FindRoot(); _resolvedNode = FindNode(); });
-                    _startupApplicationWindow?.ReportStartup("DSH directory", "DSH directory: " + _resolvedRoot);
-                    _startupApplicationWindow?.ReportStartup("Node.js executable", "Node.js executable: " + _resolvedNode);
-                    if (!PreflightCheck(_resolvedRoot, _resolvedNode))
+                    while (true)
                     {
-                        _startupBootFailed = true;
-                        const string detail = "请检查 DSH 与 Node.js 安装路径。启动器日志已记录详细原因。";
-                        if (_startupApplicationWindow != null)
-                            _startupApplicationWindow.ReportStartup("Runtime check failed", "Check the DSH and Node.js installation paths. See launcher.log for details.", true);
-                        else
+                        await Task.Run(delegate { _resolvedRoot = FindRoot(); _resolvedNode = FindNode(); });
+                        string problem = LauncherBootRecovery.MissingRuntime(_resolvedRoot, _resolvedNode);
+                        if (problem == null) break;
+                        WriteStartupDiagnostic("自检失败：" + problem);
+                        if (NoBrowser)
                         {
-                            startupWindow?.CompleteInfo(InfoOutcome.Failure, "启动环境检查失败", detail);
+                            _startupBootFailed = true;
+                            startupWindow?.CompleteInfo(InfoOutcome.Failure, "启动环境检查失败", problem);
+                            _startupApplicationWindow?.ReportStartup("启动环境检查失败", problem, true);
                             ScheduleFailedStartupExit(dispatcherQueue);
+                            return;
                         }
+                        var choice = LauncherBootRecovery.Ask(problem, String.IsNullOrEmpty(_resolvedRoot), out string selectedRoot);
+                        if (choice == LauncherBootRecovery.Choice.Retry)
+                        {
+                            if (selectedRoot != null)
+                            {
+                                Settings.DshRoot = selectedRoot;
+                                if (!File.Exists(Settings.NodePath))
+                                {
+                                    string bundled = Path.Combine(selectedRoot, @"node_modules\node\bin\node.exe");
+                                    if (File.Exists(bundled)) Settings.NodePath = bundled;
+                                }
+                            }
+                            continue;
+                        }
+                        startupWindow?.Close();
+                        if (choice == LauncherBootRecovery.Choice.Migrate)
+                            RunStandaloneMigration(dispatcherQueue, true);
+                        else _application.Exit();
                         return;
                     }
+                    _startupApplicationWindow?.ReportStartup("DSH directory", "DSH directory: " + _resolvedRoot);
+                    _startupApplicationWindow?.ReportStartup("Node.js executable", "Node.js executable: " + _resolvedNode);
                     _startupApplicationWindow?.ReportStartup("Runtime ready", "Runtime and installation checks passed. Preparing the local service...");
                     startupWindow?.ShowInfo("正在启动 DSH 服务", "正在准备本地服务…");
                     _currentContext = new LauncherContext(_pendingOpenPageEvent, dispatcherQueue);
+                    migrationOwner?.CloseStandaloneMigration();
                     if (_startupApplicationWindow != null)
                         _currentContext.SetStartupApplicationWindow(_startupApplicationWindow);
                     else if (startupWindow != null) _currentContext.SetStartupInfoWindow(startupWindow);
@@ -544,7 +728,7 @@ namespace DeepSeekHarnessLauncher
             timer.IsRepeating = false;
             timer.Tick += delegate
             {
-                if (_currentContext == null && _startupApplicationWindow == null) ExitProcess(1);
+                if (_currentContext == null && _startupApplicationWindow == null && !_migrationStarting) ExitProcess(1);
             };
             timer.Start();
         }
@@ -655,17 +839,6 @@ namespace DeepSeekHarnessLauncher
             return null;
         }
 
-        /// <summary>
-        /// 启动前的环境自检:找不到 DSH 或 node 就弹框告知并返回 false。
-        /// 结果缓存在 _resolvedRoot/_resolvedNode,后续 LauncherContext 直接用。
-        /// </summary>
-        private static bool RunEnvironmentPreflight()
-        {
-            _resolvedRoot = FindRoot();
-            _resolvedNode = FindNode();
-            return PreflightCheck(_resolvedRoot, _resolvedNode);
-        }
-
         private static void ExitProcess(int code)
         {
             try
@@ -747,54 +920,6 @@ namespace DeepSeekHarnessLauncher
 
             WriteStartupDiagnostic("找不到 node.exe,DSH 服务无法启动。");
             return null;
-        }
-
-        /// <summary>
-        /// 启动前的自检。少东西就明明白白告诉用户,别让进程挂着装作没事。
-        /// 返回 false 表示环境不满足,主程序应当直接退出。
-        /// </summary>
-        internal static bool PreflightCheck(string root, string nodePath)
-        {
-            string problem = null;
-            string detail = null;
-
-            if (string.IsNullOrEmpty(nodePath))
-            {
-                problem = "没有找到 Node.js。";
-                detail = "Dafeiyu-Go 需要 Node.js 才能运行。\r\n\r\n"
-                    + "如果你是用 DSH Installer 装的,说明安装没走完;\r\n"
-                    + "否则请先安装 Node.js 22 或更高版本,然后重新打开本程序。";
-            }
-            else if (string.IsNullOrEmpty(root))
-            {
-                problem = "没有找到 DeepSeek Harness 本体。";
-                detail = "在下面这些位置都没找到 node_modules\\@deepseek-ai\\dsh :\r\n"
-                    + "  · 环境变量 DSH_ROOT\r\n"
-                    + "  · 启动器同目录的 launcher.json\r\n"
-                    + "  · 启动器所在目录及其上层的 node_modules\r\n"
-                    + "  · 各磁盘根目录下的 DeepSeek DSH\r\n\r\n"
-                    + "请把本程序放在 DSH 根目录下的 \"DeepSeek Harness\" 文件夹里,\r\n"
-                    + "或在同目录建一个 launcher.json,写明 { \"dshRoot\": \"D:\\\\DSH\" }。";
-            }
-
-            if (problem == null)
-            {
-                return true;
-            }
-
-            string logPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DeepSeekHarness",
-                "launcher.log");
-
-            WriteStartupDiagnostic("自检失败: " + problem);
-
-            WinFormsMessageBox.Show(
-                problem + "\r\n\r\n" + detail + "\r\n\r\n日志: " + logPath,
-                Constants.Title,
-                WinFormsMessageBoxButtons.OK,
-                WinFormsMessageBoxIcon.Warning);
-            return false;
         }
 
         /// <summary>启动期的问题写进日志。这里刻意不依赖 LauncherContext 的实例日志。</summary>
@@ -986,7 +1111,7 @@ namespace DeepSeekHarnessLauncher
                 }
 
                 string value = File.ReadAllText(path, Encoding.UTF8).Trim();
-                if (IsLocalServiceUrl(value))
+                if (ServicePageUrl.IsUsable(value, ServicePort))
                 {
                     return ServicePageUrl.StripToken(value);
                 }
@@ -1702,7 +1827,7 @@ namespace DeepSeekHarnessLauncher
                 {
                     if (!timedOut)
                     {
-                        InvokeOnUi(OpenServicePage);
+                        InvokeOnUi(OpenRequestedPage);
                     }
                 },
                 null,
@@ -3423,6 +3548,33 @@ namespace DeepSeekHarnessLauncher
             ShowSettings("General");
         }
 
+        private bool _migrationShowing;
+
+        private void OpenRequestedPage()
+        {
+            if (!_settings.FinalMigrationWelcomeSeen) OpenMigration(true);
+            else OpenServicePage();
+        }
+
+        internal async void OpenMigration(bool openPageAfterDismiss = false)
+        {
+            if (_exiting) return;
+            if (_migrationShowing) { _settingsWindow?.Activate(); return; }
+            _migrationShowing = true;
+            try
+            {
+                ShowSettings("Home");
+                bool resume = await Program.ShowMigrationWhenReadyAsync(_settingsWindow);
+                if (resume && openPageAfterDismiss && !_exiting) OpenServicePage();
+            }
+            catch (Exception error)
+            {
+                WriteLog("打开迁移引导失败：" + error.GetType().Name);
+                ShowNotification("请在设置首页重新打开迁移引导。", true);
+            }
+            finally { _migrationShowing = false; }
+        }
+
         private void ShowSettings(string pageTag)
         {
             if (_settingsWindow == null)
@@ -3431,9 +3583,7 @@ namespace DeepSeekHarnessLauncher
                 {
                     Settings = _settings,
                     GetNoticePresence = () => _noticePresence,
-                    GetServiceUrl = () => ServicePageUrl.IsUsable(_serviceUrl, _port)
-                        ? ServicePageUrl.StripToken(_serviceUrl)
-                        : (_serviceRunning && _port > 0 ? Program.BuildServiceUrl(_port) : null),
+                    GetServiceUrl = CurrentServiceEntry,
                     GetDeepSeekBalance = () => _lastBalanceText,
                     SetPresencePollingEnabled = SetSettingsPresencePolling,
                     NoticeSettingsChanged = NoticeSettingsChanged,
@@ -4780,7 +4930,9 @@ namespace DeepSeekHarnessLauncher
             {
                 if (_exiting || generation != _serviceGeneration || port != _port || !_serviceRunning
                     || _startupInProgress || _dshUpdateInProgress || !ServicePageUrl.IsUsable(url, port)
-                    || (_serviceStartedByUs && !String.Equals(url, _serviceUrl, StringComparison.Ordinal)))
+                    || (_serviceStartedByUs && !String.Equals(url, _serviceUrl, StringComparison.Ordinal)
+                        && !(_serviceUrl == null && url == Program.BuildServiceUrl(port)
+                            && DateTime.UtcNow - _startupServiceReadyUtc >= TimeSpan.FromSeconds(3))))
                     return false;
                 _pendingOpenAfterStartup = false;
                 _autoOpenPageTimer?.Stop();
@@ -5612,6 +5764,13 @@ namespace DeepSeekHarnessLauncher
                 }
 
                 WriteLog("等到超时现有服务还没响应:" + waitMessage);
+                // Do not launch a second DSH against the same data while the first one
+                // is still alive, including when a random-port preference is enabled.
+                if (IsServicePortListening(_port))
+                {
+                    FailStartup("已有 DSH 服务长时间没有响应。请先正常退出旧服务，然后重试或从设置首页迁移数据。");
+                    return;
+                }
             }
 
             _serviceUrl = null;
@@ -5655,9 +5814,14 @@ namespace DeepSeekHarnessLauncher
 
         private bool WaitForServiceReady(out string failureMessage)
         {
-            DateTime deadline = DateTime.UtcNow.AddSeconds(60);
-            while (DateTime.UtcNow < deadline)
+            var elapsed = Stopwatch.StartNew();
+            while (elapsed.Elapsed < TimeSpan.FromSeconds(60))
             {
+                if (_exiting)
+                {
+                    failureMessage = "启动器正在退出。";
+                    return false;
+                }
                 if (_service != null)
                 {
                     try
@@ -5924,36 +6088,39 @@ namespace DeepSeekHarnessLauncher
             }
         }
 
+        private string CurrentServiceEntry()
+        {
+            if (_exiting || !_serviceRunning || _startupInProgress || _port <= 0) return null;
+            int port = _port;
+            string entry = _serviceUrl;
+            if (ServicePageUrl.IsUsable(entry, port))
+            {
+                if (!entry.Contains('?')) return entry;
+                var owner = _service;
+                try
+                {
+                    if (!_serviceStartedByUs || owner == null || owner.HasExited
+                        || !DshPortResolver.LooksLikeDsh(port) || _serviceUrl != entry
+                        || !ReferenceEquals(owner, _service) || port != _port) return null;
+                }
+                catch (InvalidOperationException) { return null; }
+                return entry;
+            }
+            if (_serviceStartedByUs && DateTime.UtcNow - _startupServiceReadyUtc < TimeSpan.FromSeconds(3))
+                return null;
+            return Program.BuildServiceUrl(port);
+        }
+
         private void CaptureServiceUrl(string line)
         {
-            // 抓取 DSH 启动时打印的本机地址并去掉任何 ?token=... 参数，统一使用干净本机根地址。
-            System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(
-                line,
-                @"https?://(?:127\.0\.0\.1|localhost):(?<port>\d{2,5})(?:/(?:\?token=[^\s""'<>]+)?)?",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (!match.Success)
-            {
-                return;
-            }
-
-            string raw = match.Value.TrimEnd('.', ',', ';', '"', '\'');
-            string value = ServicePageUrl.StripToken(raw);
-
-            int reportedPort;
-            if (int.TryParse(match.Groups["port"].Value, out reportedPort) && reportedPort > 0)
-            {
-                Program.ServicePort = reportedPort;
-                if (reportedPort != _port)
-                {
-                    WriteLog("DSH 实际端口是 " + reportedPort + ",跟随它(原以为 " + _port + ")");
-                    _port = reportedPort;
-                }
-            }
-
+            // Only the active child's announced entry on our selected port may bootstrap login.
+            // Independent browser and model clients each need the root exchange.
+            if (!ServicePageUrl.TryReadAnnouncement(line, _port, out string value)) return;
+            if (_serviceUrl?.Contains('?') == true && !value.Contains('?')) return;
             _serviceUrl = value;
             try
             {
-                File.WriteAllText(_lastUrlPath, value, new UTF8Encoding(false));
+                File.WriteAllText(_lastUrlPath, ServicePageUrl.StripToken(value), new UTF8Encoding(false));
             }
             catch (Exception exception)
             {
@@ -6099,9 +6266,7 @@ namespace DeepSeekHarnessLauncher
             _autoOpenPageTimer?.Stop();
             if (_exiting) return;
             _pendingOpenAfterStartup = true;
-            string currentUrl = ServicePageUrl.IsUsable(_serviceUrl, _port)
-                ? ServicePageUrl.StripToken(_serviceUrl)
-                : (_port > 0 ? Program.BuildServiceUrl(_port) : null);
+            string currentUrl = CurrentServiceEntry();
             int generation = Volatile.Read(ref _serviceGeneration);
             if (_serviceRunning && !_startupInProgress && !_dshUpdateInProgress && !_openPageProbeInProgress
                 && ServicePageUrl.IsUsable(currentUrl, _port))
@@ -6138,9 +6303,7 @@ namespace DeepSeekHarnessLauncher
 
                 int currentGeneration = Volatile.Read(ref _serviceGeneration);
                 int port = _port;
-                string url = ServicePageUrl.IsUsable(_serviceUrl, port)
-                    ? ServicePageUrl.StripToken(_serviceUrl)
-                    : (port > 0 ? Program.BuildServiceUrl(port) : null);
+                string url = CurrentServiceEntry();
 
                 if (!ServicePageUrl.IsUsable(url, port))
                 {
@@ -6152,7 +6315,7 @@ namespace DeepSeekHarnessLauncher
             timer.Start();
         }
 
-        private void FailStartup(string message, bool exitAfterFailure = true)
+        private void FailStartup(string message, bool showRecovery = true)
         {
             _startupInProgress = false;
             _pendingUpdateNotification = String.Empty;
@@ -6163,17 +6326,11 @@ namespace DeepSeekHarnessLauncher
             {
                 SetTrayState(false, Constants.Title + " 启动失败");
 
-                if (!exitAfterFailure || _dshWindow?.IsStartupLoading == true) return;
-
-                DispatcherQueueTimer exitTimer = _dispatcherQueue.CreateTimer();
-                exitTimer.Interval = TimeSpan.FromSeconds(10);
-                exitTimer.IsRepeating = false;
-                exitTimer.Tick += delegate(DispatcherQueueTimer sender, object args)
-                {
-                    sender.Stop();
-                    ExitApplication();
-                };
-                exitTimer.Start();
+                // Keep the tray alive for recovery. A delayed exit could interrupt
+                // a retry, a folder picker, or a migration started from settings.
+                if (!showRecovery || Program.NoBrowser || _exiting || _migrationShowing
+                    || _startupInProgress || _dshDataTransferInProgress) return;
+                ShowSettings("Service");
             });
         }
 
@@ -6271,14 +6428,12 @@ namespace DeepSeekHarnessLauncher
                             Constants.Title, WinFormsMessageBoxButtons.OK, WinFormsMessageBoxIcon.Warning);
                         return;
                     }
-                    string url = _serviceUrl;
+                    string url = CurrentServiceEntry();
                     if (!ServicePageUrl.IsUsable(url, port) && !_serviceStartedByUs) url = cachedUrl;
                     if (!ServicePageUrl.IsUsable(url, port))
                     {
                         WinFormsMessageBox.Show(
-                            "还没拿到带 token 的访问地址。\r\n\r\n"
-                            + "DSH 服务刚起来时地址要等几秒才写出来。稍等一下再点一次「打开页面」就好;\r\n"
-                            + "如果一直拿不到,用「重启 DSH 服务」重来一次。",
+                            "还没收到 DSH 的本机登录地址，请稍后再试。若仍打不开，请重启 DSH 服务。",
                             Constants.Title, WinFormsMessageBoxButtons.OK, WinFormsMessageBoxIcon.Information);
                         return;
                     }
@@ -6631,13 +6786,15 @@ namespace DeepSeekHarnessLauncher
                 if (_exiting
                     || _startupInProgress
                     || _updateInProgress
-                    || _dshUpdateInProgress)
+                    || _dshUpdateInProgress
+                    || _dshDataTransferInProgress)
                 {
                     stoppedSamples = 0;
                     runningSamples = 0;
                     continue;
                 }
 
+                int generation = Volatile.Read(ref _serviceGeneration);
                 bool running = IsServiceReady();
                 if (running == _serviceRunning)
                 {
@@ -6657,7 +6814,9 @@ namespace DeepSeekHarnessLauncher
                     runningSamples = 0;
                 }
 
-                if ((running ? runningSamples : stoppedSamples) < 2)
+                int samples = running ? runningSamples : stoppedSamples;
+                if (samples < 2 || samples < LauncherStartupPolicy.SamplesBeforeTransition(
+                    running, !running && DshPortResolver.LooksLikeDsh(_port)))
                 {
                     continue;
                 }
@@ -6669,7 +6828,9 @@ namespace DeepSeekHarnessLauncher
                     + (running ? "running" : "stopped"));
                 InvokeOnUi(delegate()
                 {
-                    ApplyObservedServiceState(running);
+                    if (LauncherStartupPolicy.AcceptObservation(generation, _serviceGeneration,
+                        _exiting, _startupInProgress, _updateInProgress || _dshUpdateInProgress, _dshDataTransferInProgress))
+                        ApplyObservedServiceState(running);
                 });
             }
         }
@@ -6746,7 +6907,7 @@ namespace DeepSeekHarnessLauncher
                     return;
                 }
                 if (!_serviceRunning || _startupInProgress || _dshUpdateInProgress) return;
-                string url = _serviceUrl;
+                string url = CurrentServiceEntry();
                 if (!ServicePageUrl.IsUsable(url, _port) && !_serviceStartedByUs) url = Program.ReadLastUrl();
                 if (!ServicePageUrl.IsUsable(url, _port)) return;
                 timer.Stop();

@@ -20,5 +20,6 @@ These files are byte-for-byte copies of official Microsoft Fluent UI System Icon
 | `downloads` | Arrow Square Down 24 Color | https://github.com/microsoft/fluentui-system-icons/blob/883bef1e12d37343d0b2a64a1af43d0209de1128/assets/Arrow%20Square%20Down/SVG/ic_fluent_arrow_square_down_24_color.svg | `075ca36bcea2d37b8600dbdaba887ea20288a99e487b2b246d73a8182966cc85` |
 | `developer` | Code 24 Color | https://github.com/microsoft/fluentui-system-icons/blob/883bef1e12d37343d0b2a64a1af43d0209de1128/assets/Code/SVG/ic_fluent_code_24_color.svg | `1ed45a35832159e21371499a04c88482819e04981024efc0c839d3ee04e053a9` |
 | `connection` | Phone Laptop 24 Color | https://github.com/microsoft/fluentui-system-icons/blob/883bef1e12d37343d0b2a64a1af43d0209de1128/assets/Phone%20Laptop/SVG/ic_fluent_phone_laptop_24_color.svg | `eccffe67e0ad1b53e29c96b65425e6d53fb8a0cb8eb6aad9fa0e591997aebdf4` |
+| `migration` | Send 24 Color | https://github.com/microsoft/fluentui-system-icons/blob/883bef1e12d37343d0b2a64a1af43d0209de1128/assets/Send/SVG/ic_fluent_send_24_color.svg | `0156aaeeb3d0577cede3752dd3a80e01ef995627a12a5cbe07753693878bc477` |
 
 - Pinned upstream MIT license source: `LICENSE` at commit `883bef1e12d37343d0b2a64a1af43d0209de1128`; local `LICENSE.txt` is byte-for-byte upstream, SHA-256 `69bc45dc42b9acb96a69823adbc6ae538374e3c0bde169b855b32c48eaaef52f`.

@@ -216,6 +216,7 @@ namespace DeepSeekHarnessLauncher
                 UpdatesNavItem.Icon = CreateOfficialColorNavigationIcon("updates");
                 PatchesNavItem.Icon = CreateOfficialColorNavigationIcon("patches");
                 AboutNavItem.Icon = CreateOfficialColorNavigationIcon("about");
+                MigrationNavItem.Icon = CreateOfficialColorNavigationIcon("migration");
                 DownloadsNavItem.Icon = CreateOfficialColorNavigationIcon("downloads");
                 DeveloperNavItem.Icon = CreateOfficialColorNavigationIcon("developer");
                 return;
@@ -231,6 +232,7 @@ namespace DeepSeekHarnessLauncher
             UpdatesNavItem.Icon = CreateFluentRegularNavigationIcon("updates", dark);
             PatchesNavItem.Icon = CreateFluentRegularNavigationIcon("alerts", dark);
             AboutNavItem.Icon = CreateFluentRegularNavigationIcon("about", dark);
+            MigrationNavItem.Icon = CreateFluentRegularNavigationIcon("migration", dark);
             DownloadsNavItem.Icon = CreateFluentRegularNavigationIcon("updates", dark);
             DeveloperNavItem.Icon = CreateFluentRegularNavigationIcon("api", dark);
         }
@@ -255,9 +257,9 @@ namespace DeepSeekHarnessLauncher
                 : "SettingsNavIconsWin10/";
             Uri sourceUri = new Uri("ms-appx:///assets/" + directory + assetName + ".svg");
             SvgImageSource source = new SvgImageSource();
-            if (dark && assetName == "connection")
+            if (dark && (assetName == "connection" || assetName == "migration"))
             {
-                _ = LoadDarkConnectionNavigationIconAsync(source, sourceUri);
+                _ = LoadDarkNavigationIconAsync(source, assetName);
             }
             else
             {
@@ -267,14 +269,14 @@ namespace DeepSeekHarnessLauncher
             return new ImageIcon { Source = source };
         }
 
-        private async System.Threading.Tasks.Task LoadDarkConnectionNavigationIconAsync(
+        private async System.Threading.Tasks.Task LoadDarkNavigationIconAsync(
             SvgImageSource source,
-            Uri sourceUri)
+            string assetName)
         {
             try
             {
                 string svg = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,
-                    "assets", "SettingsNavIconsWin10Dark", "connection.svg"));
+                    "assets", "SettingsNavIconsWin10Dark", assetName + ".svg"));
                 // Keep both shipped regular SVGs byte-for-byte upstream. Only the
                 // in-memory monochrome presentation receives the theme foreground.
                 string darkSvg = svg.Replace("fill=\"#212121\"", "fill=\"#E5E5E5\"");
@@ -295,7 +297,7 @@ namespace DeepSeekHarnessLauncher
             catch (Exception exception)
             {
                 if (!_settingsClosed)
-                    _host.Log("Dark connection navigation SVG: " + exception.Message);
+                    _host.Log("Dark navigation SVG " + assetName + ": " + exception.Message);
             }
         }
 
@@ -518,6 +520,8 @@ namespace DeepSeekHarnessLauncher
             CollectSearchEntries(PatchesPage, "Patches", "补丁", "更新");
             CollectSearchEntries(DownloadsPage, "Downloads", "下载任务", null);
             CollectSearchEntries(AboutPage, "About", "关于", null);
+            CollectSearchEntry("Migration", "迁移到官方 DeepSeek Harness", "备份并迁移会话、附件和个人技能。",
+                "Migration", "迁移", "最后一程 迁移助手 搬家 官方 dsh 对话 skill", MigrationPage);
             CollectSearchEntry("BackupImport:Dym", "DYM 文件", "导入导出配置、技能和插件的 .dym 备份文件。", "BackupImport", "日志与备份", "数据备份 恢复 dym 导入 导出", DymBackupSection);
             CollectSearchEntry("BackupImport:Dsh", "DSH 会话、插件与 Skill", "导入已有 DeepSeek Harness 数据文件夹，导出可覆盖官方数据目录的 ZIP 文件。", "BackupImport", "日志与备份", "对话 会话 插件 技能 skill 官方 dsh zip 迁移", DshDataSection);
             CollectSearchEntry("BackupImport:Discover", "自动导入备份", "查找已有数据", "BackupImport", "日志与备份", "扫描 其他磁盘 自动导入备份 dym dsh", DshDataFindSection);
@@ -5547,7 +5551,7 @@ namespace DeepSeekHarnessLauncher
             string group = GroupOf(target);
             string navTag = group ?? target;
             bool known = navTag == "Home" || navTag == "Connections" || navTag == "Model" || navTag == "Basic" || navTag == "Features"
-                || navTag == "System" || navTag == "UpdatesGroup"
+                || navTag == "System" || navTag == "UpdatesGroup" || navTag == "Migration"
                 || navTag == "AboutGroup" || navTag == "Downloads" || navTag == "Developer" || navTag == "ServerMetrics";
             if (!known) { target = "General"; group = "Basic"; navTag = "Basic"; }
 
@@ -5582,6 +5586,8 @@ namespace DeepSeekHarnessLauncher
             SystemPage.Visibility = navTag == "System" ? Visibility.Visible : Visibility.Collapsed;
             UpdatesGroupPage.Visibility = navTag == "UpdatesGroup" ? Visibility.Visible : Visibility.Collapsed;
             AboutGroupPage.Visibility = navTag == "AboutGroup" ? Visibility.Visible : Visibility.Collapsed;
+            MigrationPage.Visibility = navTag == "Migration" ? Visibility.Visible : Visibility.Collapsed;
+            if (pageChanged) UpdateMigrationPage(navTag == "Migration");
             FeedbackAddButton.Visibility = target == "Feedback" ? Visibility.Visible : Visibility.Collapsed;
             DownloadsPage.Visibility = navTag == "Downloads" ? Visibility.Visible : Visibility.Collapsed;
             DeveloperPage.Visibility = navTag == "Developer" ? Visibility.Visible : Visibility.Collapsed;
@@ -5619,6 +5625,7 @@ namespace DeepSeekHarnessLauncher
             {
                 "Home" => HomePage, "Connections" => ConnectionsPage, "Model" => ModelPage, "Features" => FeaturesPage, "System" => SystemPage,
                 "UpdatesGroup" => UpdatesGroupPage, "AboutGroup" => AboutGroupPage,
+                "Migration" => MigrationPage,
                 "Downloads" => DownloadsPage,
                 "Developer" => DeveloperPage, "ServerMetrics" => ServerMetricsPage, _ => BasicPage
             };
@@ -5627,6 +5634,7 @@ namespace DeepSeekHarnessLauncher
                 "Home" => HomeNavItem, "Connections" => ConnectionsNavItem, "Model" => ModelsNavItem, "Basic" => BasicNavItem,
                 "Features" => FeaturesNavItem, "System" => SystemNavItem,
                 "UpdatesGroup" => UpdatesNavItem, "AboutGroup" => AboutNavItem,
+                "Migration" => MigrationNavItem,
                 "Developer" => DeveloperNavItem, "ServerMetrics" => ServerMetricsFooterEntry, _ => DownloadsNavItem
             };
             _suppressNavigation = true;
@@ -8491,7 +8499,7 @@ namespace DeepSeekHarnessLauncher
             SkillActionInfoBar.Message = ok
                 ? (entry.Disabled
                     ? "DSH 下一步就会重新看到这个技能。"
-                    : "文件改名成了 SKILL.md.disabled，DSH 会把它从目录里摘掉。")
+                    : "文件已改名为 " + Path.GetFileName(entry.FilePath) + ".disabled，可随时在这里重新启用。")
                 : (error ?? "未知错误。");
             SkillActionInfoBar.IsOpen = true;
             LoadLocalSkills();

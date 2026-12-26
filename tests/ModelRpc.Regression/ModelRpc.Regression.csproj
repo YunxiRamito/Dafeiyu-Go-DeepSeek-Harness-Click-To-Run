@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../source/DshModelRpcClient.cs" Link="DshModelRpcClient.cs" />
+    <Compile Include="../../source/ServicePageUrl.cs" Link="ServicePageUrl.cs" />
     <Compile Include="../../source/ModelProviderOrdering.cs" Link="ModelProviderOrdering.cs" />
   </ItemGroup>
 </Project>

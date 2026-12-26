@@ -83,7 +83,16 @@ Check(completedCycles == 3, "a successful retry advances the automatic check tim
 Check(!ServicePageUrl.IsUsable("http://localhost:8787/?token=current", 8788), "stale service port cannot trigger page open");
 Console.WriteLine($"PASS {checks} startup service gate checks.");
 Check(ServicePageUrl.IsUsable("http://localhost:8787/?token=current", 8787), "current token is usable immediately");
-Check(ServicePageUrl.IsUsable("http://127.0.0.1:8788/?other=1&token=current", 8788), "actual service port and token query supported");
+Check(!ServicePageUrl.IsUsable("http://127.0.0.1:8788/?other=1&token=current", 8788), "unexpected extra query rejected");
+const string entry = "http://127.0.0.1:8788/?token=fixture_123-abc";
+Check(ServicePageUrl.TryReadAnnouncement("dsh web: " + entry, 8788, out var login) && login == entry,
+    "Keep the service entry in memory for first authentication");
+Check(ServicePageUrl.StripToken(login) == "http://127.0.0.1:8788/", "Only clean root cached");
+Check(ServicePageUrl.TryReadAnnouncement("dsh web: http://localhost:8788/", 8788, out _), "clean DSH entry accepted");
+foreach (var line in new[] { "plugin: " + entry, "dsh web: " + entry + "&token=other",
+    "dsh web: " + entry + "#other", "dsh web: " + entry.Replace("8788", "8789"),
+    "dsh web: " + entry.Replace("127.0.0.1", "example.org"), "dsh web: " + entry.Replace("/?", "/api?") })
+    Check(!ServicePageUrl.TryReadAnnouncement(line, 8788, out _), "Ignore unrelated or malformed launch output");
 Check(!ServicePageUrl.IsUsable("http://localhost:8787/?token=stale", 8788), "old service port rejected");
 Check(!ServicePageUrl.IsUsable("http://localhost:8787/?token=", 8787), "empty token rejected");
 Check(!ServicePageUrl.IsUsable("http://localhost:8787/?x=token=wrong", 8787), "token inside another parameter rejected");

@@ -16,11 +16,20 @@ foreach (string url in new[] { "http://127.0.0.1:8788/", "https://127.0.0.1:8787
     Check(!policy.IsInternal(url), "Reject origin, protocol, credentials or control characters");
 foreach (string url in new[] { "https://example.com/", "http://0.0.0.0:8787/", "http://192.168.1.1/",
     "http://localhost.evil.test/", "file:///G:/index.html", "http://user:pass@localhost/",
-    "http://localhost:8787/", "http://localhost:8787/?token=", "http://localhost:8787/?token=%20%20" })
+    "http://localhost.evil.test:8787/?token=", "http://192.168.1.1:8787/?token=%20%20" })
 {
     bool rejected = false;
     try { _ = new DshWindowPolicy(url); } catch (ArgumentException) { rejected = true; }
     Check(rejected, "Constructor rejects unsafe endpoint");
+}
+// The launcher strips credentials before reusing a running service's local URL.
+foreach (var url in new[] { "http://localhost:8787/", "http://localhost:8787/?token=", "http://localhost:8787/?token=%20%20" })
+{
+    string local = ServicePageUrl.StripToken(url);
+    Check(local == "http://localhost:8787/" && new DshWindowPolicy(local).IsInternal(local + "chat"),
+        "Reused loopback page works after credential removal");
+    Check(!new DshWindowPolicy(local).IsInternal("http://localhost:8788/"), "A missing token cannot expand the trusted origin");
+    Check(ServicePageUrl.IsUsable(url, 8787) == (url == local), "Reject empty or malformed token before bootstrap");
 }
 Check(new DshWindowPolicy("http://[::1]:8787/?token=fixture").IsInternal("http://[::1]:8787/chat"), "IPv6 loopback");
 Check(new DshWindowPolicy("http://localhost:8787/?token=fixture").IsInternal("http://LOCALHOST:8787/chat"), "localhost casing");

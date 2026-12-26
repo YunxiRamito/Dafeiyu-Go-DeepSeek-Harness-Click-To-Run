@@ -57,6 +57,7 @@ namespace DeepSeekHarnessLauncher
 
         /// <summary>主页公告里最后看过的那条 Id，用来判断有没有没看过的新公告。</summary>
         public string LastSeenAnnouncementId { get; set; } = String.Empty;
+        public bool FinalMigrationWelcomeSeen { get; set; }
 
         // ---- 代理设置。None = 直连,System = 跟随 Windows,Custom = 用下面三个字段。
         public string ProxyMode { get; set; } = "None";

@@ -245,11 +245,17 @@ namespace DeepSeekHarnessLauncher
                     }
                 }
 
-                string[] files = Directory.GetFiles(root.Path, "*.md");
+                // Disabled flat skills are the only copy of their Markdown file.
+                // An *.md search drops them as soon as the UI rescans after Disable.
+                string[] files = Directory.GetFiles(root.Path, "*.md*");
                 for (int index = 0; index < files.Length; index++)
                 {
                     string file = files[index];
-                    string fileName = Path.GetFileName(file);
+                    bool isDisabled = file.EndsWith(".md" + DisabledSuffix, StringComparison.OrdinalIgnoreCase);
+                    if (!isDisabled && !file.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) continue;
+                    string active = isDisabled ? file.Substring(0, file.Length - DisabledSuffix.Length) : file;
+                    if (isDisabled && File.Exists(active)) continue;
+                    string fileName = Path.GetFileName(active);
                     if (String.Equals(
                         fileName,
                         SkillFileName,
@@ -259,18 +265,9 @@ namespace DeepSeekHarnessLauncher
                         continue;
                     }
 
-                    string disabled = file + DisabledSuffix;
-                    bool isDisabled = false;
-                    string effective = file;
-                    if (!File.Exists(file) && File.Exists(disabled))
-                    {
-                        effective = disabled;
-                        isDisabled = true;
-                    }
-
-                    string name = StripExtension(Path.GetFileName(effective));
+                    string name = Path.GetFileNameWithoutExtension(fileName);
                     SkillEntry entry = ReadEntry(
-                        effective,
+                        file,
                         root.Path,
                         name,
                         root,
@@ -392,28 +389,17 @@ namespace DeepSeekHarnessLauncher
 
             try
             {
-                string source;
-                string destination;
-                if (disable)
+                // ReadEntry stores the actual on-disk path for both bundles and flat skills.
+                string source = entry.FilePath;
+                if (disable == entry.Disabled
+                    || entry.Disabled != source.EndsWith(DisabledSuffix, StringComparison.OrdinalIgnoreCase))
                 {
-                    source = Path.Combine(entry.Directory, SkillFileName);
-                    destination = source + DisabledSuffix;
-                    if (!entry.IsBundle)
-                    {
-                        source = entry.FilePath;
-                        destination = source + DisabledSuffix;
-                    }
+                    error = "技能状态已变化，请刷新后重试。";
+                    return false;
                 }
-                else
-                {
-                    destination = Path.Combine(entry.Directory, SkillFileName);
-                    source = destination + DisabledSuffix;
-                    if (!entry.IsBundle)
-                    {
-                        destination = entry.FilePath;
-                        source = destination + DisabledSuffix;
-                    }
-                }
+                string destination = disable
+                    ? source + DisabledSuffix
+                    : source.Substring(0, source.Length - DisabledSuffix.Length);
 
                 if (!File.Exists(source))
                 {
@@ -483,13 +469,6 @@ namespace DeepSeekHarnessLauncher
                         File.Move(
                             entry.FilePath,
                             Path.Combine(target, Path.GetFileName(entry.FilePath)));
-                        string disabled = entry.FilePath + DisabledSuffix;
-                        if (File.Exists(disabled))
-                        {
-                            File.Move(
-                                disabled,
-                                Path.Combine(target, Path.GetFileName(disabled)));
-                        }
                     }
 
                     SkillInstallStore.Remove(entry.Name);
@@ -764,24 +743,6 @@ namespace DeepSeekHarnessLauncher
             {
                 return reader.ReadToEnd();
             }
-        }
-
-        private static string StripExtension(string fileName)
-        {
-            int dot = fileName.LastIndexOf('.');
-            if (dot <= 0)
-            {
-                return fileName;
-            }
-
-            string name = fileName.Substring(0, dot);
-            // <名字>.md.disabled 要剥掉两层。
-            if (name.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
-            {
-                name = name.Substring(0, name.Length - 3);
-            }
-
-            return name;
         }
 
         private static string Normalize(string path)

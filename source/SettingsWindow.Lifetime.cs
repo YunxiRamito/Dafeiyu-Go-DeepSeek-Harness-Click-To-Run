@@ -9,6 +9,13 @@ namespace DeepSeekHarnessLauncher
         private bool _settingsHidden;
         private bool _settingsDestroyed;
         private int _settingsUiGeneration;
+        private bool _closingStandaloneMigration;
+
+        internal void CloseStandaloneMigration()
+        {
+            _closingStandaloneMigration = true;
+            base.Close();
+        }
 
         // A normal launcher keeps one native settings window. On this WinUI
         // runtime, destroying and recreating windows retains DWM resources even
@@ -16,6 +23,20 @@ namespace DeepSeekHarnessLauncher
         // releases page work; ShowWindow reattaches it to the same native window.
         private void SettingsAppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
         {
+            if (_closingStandaloneMigration) return;
+            if (_migrationPageView?.Busy == true)
+            {
+                args.Cancel = true;
+                SelectPage("Migration");
+                _migrationPageView.RequestClose();
+                return;
+            }
+            if (_finalMigration != null)
+            {
+                args.Cancel = true;
+                _finalMigration.RequestClose();
+                return;
+            }
             if (_host.IsPreview || _settingsDestroyed) return;
             args.Cancel = true;
             SuspendSettingsWindow();
@@ -31,7 +52,9 @@ namespace DeepSeekHarnessLauncher
 
         private void SuspendSettingsWindow()
         {
+            if (_finalMigration != null || _migrationPageView?.Busy == true) return;
             if (_settingsHidden || _settingsDestroyed) return;
+            UpdateMigrationPage(false);
             _settingsHidden = true;
             _settingsUiGeneration++;
             // Existing asynchronous UI callbacks also use this guard while the

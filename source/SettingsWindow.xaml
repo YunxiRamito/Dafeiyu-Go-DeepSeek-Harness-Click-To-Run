@@ -890,6 +890,8 @@
                         <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE946;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="MigrationNavItem" Content="迁移" Tag="Migration"
+                                    AutomationProperties.AutomationId="MigrationNav" />
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
@@ -945,6 +947,23 @@
                             Style="{StaticResource SettingsPageTitleTextStyle}"
                             Text="主页" />
 
+                        <Border x:Name="FinalMigrationCard" Style="{StaticResource SettingsCardStyle}" Padding="20,18">
+                            <Grid ColumnSpacing="18">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="最后一程 · 迁移到官方 DeepSeek Harness"
+                                               FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Style="{StaticResource SettingsRowDescriptionTextStyle}" TextWrapping="Wrap"
+                                               Text="谢谢您陪我们走到今天。把熟悉的对话和技能带到官方桌面端吧。" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="迁移助手" Style="{ThemeResource AccentButtonStyle}"
+                                        AutomationProperties.AutomationId="FinalMigrationOpen"
+                                        VerticalAlignment="Center" Click="FinalMigrationOpen_Click" />
+                            </Grid>
+                        </Border>
                         <!-- 账户摘要与用量趋势。金额口径在指标旁明确标注。 -->
                         <Border x:Name="HomeUsagePanel" Style="{StaticResource SettingsCardStyle}" Padding="20,18">
                             <StackPanel Spacing="18">
@@ -1418,6 +1437,12 @@
                     </StackPanel>
                     <StackPanel x:Name="AboutGroupPage" Spacing="16" Visibility="Collapsed">
                         <Pivot x:Name="AboutTabs" HorizontalAlignment="Stretch" SelectionChanged="SettingsSection_SelectionChanged"/>
+                    </StackPanel>
+                    <StackPanel x:Name="MigrationPage" Spacing="16" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource SettingsPageTitleTextStyle}" Text="迁移" />
+                        <Border Style="{StaticResource SettingsCardStyle}" Padding="22,20">
+                            <ContentControl x:Name="MigrationPageHost" HorizontalContentAlignment="Stretch" />
+                        </Border>
                     </StackPanel>
 
                     <!-- 补丁提供的动态页面位于补丁管理子页末尾。 -->

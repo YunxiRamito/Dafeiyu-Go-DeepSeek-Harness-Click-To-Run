@@ -107,7 +107,86 @@ using (var nullPayloadHttp = new HttpClient(new FixtureHandler { OmitValue = tru
     Check(absent.ValueKind == JsonValueKind.Null, "void response safely returns null");
 }
 
+foreach (string invalid in new[] {
+    "https://example.invalid/?token=fixture", "http://user@localhost:8787/",
+    "http://localhost:8787/?token=", "http://localhost:8787/?token=one&token=two",
+    "http://localhost:8787/?other=value", "http://localhost:8787/#fragment",
+    "http://localhost:8787/other/../?token=fixture", "http://localhost:8787/?token=one#fragment"
+})
+{
+    try
+    {
+        await new DshModelRpcClient(queryTokenHttp).GetModelCatalogAsync(invalid);
+        throw new InvalidOperationException("invalid local root accepted");
+    }
+    catch (DshModelRpcException ex)
+    {
+        Check(!ex.Message.Contains(invalid) && queryTokenHandler.BootstrapCount == 0,
+            "invalid local root rejected before network, no input echoed");
+    }
+}
+foreach (string kind in new[] { "current", "clean", "legacy", "missing", "denied", "network", "write" })
+{
+    var transport = new CatalogHandler(kind);
+    using var http = new HttpClient(transport);
+    var models = new DshModelRpcClient(http);
+    string root = kind == "clean" ? "http://localhost:8787/" : serviceUrl;
+    try
+    {
+        JsonElement result = kind == "write"
+            ? await models.CallAsync(root, "settings/mutate", new { })
+            : await models.GetModelCatalogAsync(root);
+        Check(kind is "current" or "clean" or "legacy" or "missing", "no false success");
+        Check(result.GetProperty("groups").GetArrayLength() == 0, "catalog response shape");
+        Check(transport.Methods.SequenceEqual(kind is "legacy" or "missing"
+            ? new[] { "models/catalog", "session/modelCatalog" }
+            : new[] { "models/catalog" }), "only retry when catalog endpoint unavailable");
+    }
+    catch (DshModelRpcException ex)
+    {
+        Check(kind is "denied" or "network" or "write", "unexpected catalog failure");
+        Check(!ex.ToString().Contains("fixture-launch-token"), "safe transport errors");
+        Check(transport.Methods.Count == (kind == "network" ? 0 : 1), "never retry credentials, writes, or network errors");
+    }
+}
+
 Console.WriteLine($"PASS: {checks} model RPC transport assertions");
+
+sealed class CatalogHandler(string kind) : HttpMessageHandler
+{
+    public List<string> Methods { get; } = new();
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        if (request.Method == HttpMethod.Get)
+        {
+            if (request.RequestUri.AbsolutePath != "/" || request.RequestUri.Query !=
+                (kind == "clean" ? "" : "?token=fixture-launch-token"))
+                throw new InvalidOperationException("invalid bootstrap");
+            if (kind == "network") throw new HttpRequestException(request.RequestUri.AbsoluteUri);
+            return new HttpResponseMessage(kind == "clean" ? HttpStatusCode.OK : HttpStatusCode.SeeOther);
+        }
+        var text = await request.Content.ReadAsStringAsync(token);
+        using var body = JsonDocument.Parse(text);
+        string method = body.RootElement.GetProperty("method").GetString();
+        if (request.Method != HttpMethod.Post || request.RequestUri.PathAndQuery != "/api/" + method
+            || request.Headers.Referrer != null || text.Contains("fixture-launch-token"))
+            throw new InvalidOperationException("API must not receive launch credentials");
+        Methods.Add(method);
+        if (kind == "denied") return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        if (kind == "write" || (kind == "legacy" && Methods.Count == 1))
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        object result = kind == "missing" && Methods.Count == 1
+            ? new { ok = false, error = new { code = "gateway/method-unavailable" } }
+            : new { ok = true, value = new { groups = Array.Empty<object>() } };
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                type = "server-response", rpcId = body.RootElement.GetProperty("rpcId").GetString(), result
+            }), Encoding.UTF8, "application/json")
+        };
+    }
+}
 
 sealed class FixtureHandler : HttpMessageHandler
 {

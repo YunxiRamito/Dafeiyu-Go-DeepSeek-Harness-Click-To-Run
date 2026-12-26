@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace DeepSeekHarnessLauncher
@@ -16,19 +17,31 @@ namespace DeepSeekHarnessLauncher
     /// </summary>
     internal sealed class DshModelRpcClient
     {
-        private static readonly HttpClient SharedHttpClient = CreateHttpClient();
         private static readonly Regex EndpointPattern = new Regex(
-            "^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$",
+            @"\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
-        private readonly HttpClient _httpClient;
+        private readonly SemaphoreSlim _session = new SemaphoreSlim(1, 1);
+        private readonly HttpClient _injectedClient;
+        private HttpClient _localClient;
+        private string _origin;
 
-        public DshModelRpcClient() : this(SharedHttpClient)
+        public DshModelRpcClient()
         {
         }
 
         internal DshModelRpcClient(HttpClient httpClient)
         {
-            _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+            _injectedClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        }
+
+        internal async Task<JsonElement> GetModelCatalogAsync(string serviceUrl)
+        {
+            try { return await CallAsync(serviceUrl, "models/catalog", new { }); }
+            catch (DshModelRpcException error) when (error.EndpointUnavailable)
+            {
+                // Older Web hosts expose this read-only catalog under the session controller.
+                return await CallAsync(serviceUrl, "session/modelCatalog", new { });
+            }
         }
 
         public async Task<JsonElement> CallAsync(string serviceUrl, string endpoint, object payload)
@@ -37,14 +50,35 @@ namespace DeepSeekHarnessLauncher
             if (String.IsNullOrWhiteSpace(endpoint) || !EndpointPattern.IsMatch(endpoint))
                 throw new DshModelRpcException("DSH 管理接口地址无效。");
 
-            // Establish local session at GET / without passing any query token.
-            UriBuilder bootstrapBuilder = new UriBuilder(root)
+            await _session.WaitAsync();
+            try
             {
-                Path = "/",
-                Query = String.Empty,
-                Fragment = String.Empty
-            };
-            using (HttpResponseMessage bootstrap = await _httpClient.GetAsync(bootstrapBuilder.Uri))
+                // Cookies are hostname-scoped. Never forward a previous port's login to a new listener.
+                string origin = root.GetLeftPart(UriPartial.Authority);
+                if (_injectedClient == null && _origin != origin)
+                {
+                    _localClient?.Dispose();
+                    _localClient = CreateHttpClient();
+                    _origin = origin;
+                }
+                return await SendAsync(_injectedClient ?? _localClient, root, endpoint, payload);
+            }
+            catch (HttpRequestException)
+            {
+                throw new DshModelRpcException("无法连接 DSH 本机管理接口，请确认服务仍在运行。");
+            }
+            catch (OperationCanceledException)
+            {
+                throw new DshModelRpcException("请求超时，请检查 DSH 服务状态后重试。");
+            }
+            finally { _session.Release(); }
+        }
+
+        private static async Task<JsonElement> SendAsync(HttpClient httpClient, Uri root, string endpoint, object payload)
+        {
+            // DSH web exchanges its process token for a browser cookie here. The
+            // handler deliberately does not follow redirects or use a proxy.
+            using (HttpResponseMessage bootstrap = await httpClient.GetAsync(root))
             {
                 bool expectedRedirect = bootstrap.StatusCode == HttpStatusCode.SeeOther;
                 if (!bootstrap.IsSuccessStatusCode && !expectedRedirect)
@@ -74,13 +108,14 @@ namespace DeepSeekHarnessLauncher
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, requestBuilder.Uri))
             {
                 request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-                using (HttpResponseMessage response = await _httpClient.SendAsync(request))
+                using (HttpResponseMessage response = await httpClient.SendAsync(request))
                 {
                     if (!response.IsSuccessStatusCode)
                     {
                         if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
                             throw new DshModelRpcException("DSH 管理会话已失效，请重新启动服务后重试。");
-                        throw new DshModelRpcException("DSH 请求失败（HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture) + "）。");
+                        throw new DshModelRpcException("DSH 请求失败（HTTP " + ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture) + "）。",
+                            response.StatusCode == HttpStatusCode.NotFound);
                     }
 
                     string json = await response.Content.ReadAsStringAsync();
@@ -116,7 +151,7 @@ namespace DeepSeekHarnessLauncher
                         JsonElement ok;
                         if (!result.TryGetProperty("ok", out ok) || ok.ValueKind != JsonValueKind.True)
                         {
-                            throw new DshModelRpcException(SafeRpcFailure(endpoint, result));
+                            throw SafeRpcFailure(endpoint, result);
                         }
 
                         JsonElement value;
@@ -127,7 +162,7 @@ namespace DeepSeekHarnessLauncher
             }
         }
 
-        private static string SafeRpcFailure(string endpoint, JsonElement result)
+        private static DshModelRpcException SafeRpcFailure(string endpoint, JsonElement result)
         {
             JsonElement error;
             JsonElement codeValue;
@@ -164,21 +199,18 @@ namespace DeepSeekHarnessLauncher
                     reason = "DSH 管理请求已取消，请重试。";
                     break;
                 default:
-                    return "DSH 未完成管理请求（" + endpoint + "），请检查 DSH 日志后重试。";
+                    return new DshModelRpcException("DSH 未完成管理请求（" + endpoint + "），请检查 DSH 日志后重试。");
             }
             // Only fixed known codes are displayed; server messages and details may contain secrets.
-            return reason + "（" + endpoint + "；" + code + "）";
+            return new DshModelRpcException(reason + "（" + endpoint + "；" + code + "）",
+                code is "gateway/invocation-unavailable" or "gateway/definition-unavailable" or "gateway/method-unavailable");
         }
 
         private static Uri ParseLocalRoot(string serviceUrl)
         {
             Uri root;
             if (!Uri.TryCreate(serviceUrl, UriKind.Absolute, out root)
-                || !String.Equals(root.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-                || (root.Host != "127.0.0.1" && !String.Equals(root.Host, "localhost", StringComparison.OrdinalIgnoreCase))
-                || !String.IsNullOrEmpty(root.UserInfo)
-                || !String.IsNullOrEmpty(root.Fragment)
-                || (root.AbsolutePath != "/" && !String.IsNullOrEmpty(root.AbsolutePath)))
+                || !ServicePageUrl.IsUsable(serviceUrl, root.Port))
             {
                 throw new DshModelRpcException("DSH 服务尚未提供有效的本机授权地址，请先启动服务后重试。");
             }
@@ -203,8 +235,10 @@ namespace DeepSeekHarnessLauncher
 
     internal sealed class DshModelRpcException : Exception
     {
-        public DshModelRpcException(string message) : base(message)
+        internal bool EndpointUnavailable { get; }
+        public DshModelRpcException(string message, bool endpointUnavailable = false) : base(message)
         {
+            EndpointUnavailable = endpointUnavailable;
         }
     }
 }

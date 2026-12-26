@@ -125,7 +125,7 @@ namespace DeepSeekHarnessLauncher
             SetModelStatus("正在读取 DSH 模型目录与设置…", InfoBarSeverity.Informational);
             try
             {
-                JsonElement catalog = await DshModelRpcAsync("session/modelCatalog", new { });
+                JsonElement catalog = await _dshModelRpcClient.GetModelCatalogAsync(_host.GetServiceUrl?.Invoke());
                 JsonElement settings = await DshModelRpcAsync("settings/describe", new { });
                 ParseModelCatalog(catalog);
                 ParseModelSettings(settings);
