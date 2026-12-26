@@ -1,0 +1,11 @@
+{
+  "version": "1.8.9",
+  "sha256": "d3ef66d4b4fcfeba28047c19a5d23f4b078c0291df2ebc5b833051a02b2c7152",
+  "subDirectory": "",
+  "assets": {
+    "github": "https://github.com/YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run/releases/download/v1.8.9/Dafeiyu-GO.1.8.9.zip",
+    "mirrors": []
+  },
+  "notes": "**最后一程**\n\n谢谢你陪 Dafeiyu-GO 走了这么久。这是 Windows 启动器的最后一个版本。有你一路相伴，值了！\n\n- 新增「迁移」页。安装官方 DeepSeek Harness 并退出后，选择官方安装目录，点「开始迁移」。助手先备份，再迁移会话、附件、存储和个人技能。插件请在官方版重新安装。\n- 逐个核对文件，保留已有数据。核验通过后可查看备份、复制排查提示词、重新迁移或前往 Windows 卸载旧版。请先在官方版确认会话和附件可以打开，并保留备份。\n- 修复部分 DSH 版本启动后要求登录、模型列表打不开的问题。启动器会使用本次服务提供的登录地址，兼容不带令牌的本机地址。\n- 启动失败可重新检测、打开设置或直接迁移。修复单文件技能停用后消失和重新启用失败的问题。\n\n[查看迁移指南](https://github.com/YunxiRamito/Dafeiyu-Go-DeepSeek-Harness-Click-To-Run/blob/main/MIGRATION.md) · [下载官方版](https://www.deepseek.com/download/)",
+  "releasedAt": "2026-12-26T02:38:51.7906719Z"
+}
